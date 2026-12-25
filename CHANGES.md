@@ -1,9 +1,10 @@
 # Changes
 
-## Unreleased
+## 0.1.0
 
 The first version. It contains a client, a server, and packages that
-extend them.
+extend them. The interfaces may change in the versions before 1.0: the
+front page of the documentation says what stays the same.
 
 ### The client: `navette-httpc`
 
@@ -17,16 +18,16 @@ extend them.
 - Time limits for each step: waiting for a connection, connecting,
   waiting for the response, and reading the body. There are also limits
   for a body that is not read (`Body.set_idle_timeout`), for the time
+  until the request has a connection (`?start_timeout`), for the time
   until the response's headers (`?headers_timeout`) and for a whole
-  request (`?total_timeout`). The error says what the request was doing when
-  its time ran out, and the `` `Connect_timeout `` event what a
+  request (`?total_timeout`). The error says which limit ran out, and what
+  the request was doing. The `` `Connect_timeout `` event says what a
   connection was doing. Requests can be cancelled.
 - `request` returns the whole response. `with_response` gives the
   response to a function, and frees the connection when the function
   returns, even if the body was not read. Its result is the function's.
-  `send` returns the response
-  before its body is read. A body read once it was given up fails with
-  `` `Aborted ``.
+  `send` returns the response before its body is read. A body read once it
+  was given up fails with `` `Aborted ``.
 - The bodies of requests and responses can be sent and read piece by
   piece. When the client no longer needs a streamed request body, it
   calls its `release` function, whatever the reason. `Body.iter` and
@@ -118,8 +119,8 @@ extend them.
   sent, and whether all of it went. It is for access logs. A response can
   have a function of its own, `on_sent`.
 - A request has the client's address (`peer`), the version of HTTP
-  (`version`), and a `Context` where a
-  middleware leaves data for the handler.
+  (`version`), and a `Context` where a middleware leaves data for the
+  handler.
 - Each driver's `socket` gives the socket that a request came through.
 - `request` and `Body.of_stream` make requests and bodies, to test a
   handler without a server, or to replace a request's body.
@@ -150,6 +151,10 @@ Each package contains a client library and a server library:
 - `navette-eio-ssl`: `Httpc_eio_ssl` and `Httpd_eio_ssl`, for Eio with
   OpenSSL. This package will not be on opam until eio-ssl has a release
   that works with Eio 1.4.
+
+At the debug level, ocaml-tls can log the decrypted traffic, with its
+passwords and tokens. httpc and httpd turn these messages off, unless
+`config.tls_tracing` is set.
 
 ### Client sessions: `navette-httpc-session`
 

@@ -1,0 +1,12 @@
+{0 navette-httpc-session}
+
+Client sessions, for programs that send many requests to the same API with
+httpc. A session has a base URL, default headers and credentials. It keeps
+cookies, follows redirects, sends a failed request again when that is safe,
+and can send JSON, forms and files.
+
+{!Httpc_session} is the only module. It works with Eio, Lwt and Async: you
+give it the client module that you use, such as [Httpc_eio].
+
+This package is part of the navette project. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc}
+presents all its packages.

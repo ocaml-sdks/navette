@@ -8,10 +8,11 @@
 
       let main () =
         let client = Httpc_lwt_ssl.create () in
-        let* result = Httpc_lwt_ssl.request client `GET "https://example.com/"
-        in match result with | Ok { status = 200; body; _ } -> Lwt_io.print body
-        | Ok { status; _ } -> Lwt_io.eprintlf "HTTP status %d" status | Error e
-        -> Lwt_io.eprintl (Httpc_lwt_ssl.error_to_string e)
+        let* result = Httpc_lwt_ssl.request client `GET "https://example.com/" in
+        match result with
+        | Ok { status = 200; body; _ } -> Lwt_io.print body
+        | Ok { status; _ } -> Lwt_io.eprintlf "HTTP status %d" status
+        | Error e -> Lwt_io.eprintl (Httpc_lwt_ssl.error_to_string e)
 
       let () = Lwt_main.run (main ())
     ]}

@@ -1,0 +1,20 @@
+{0 navette-httpd}
+
+An HTTP server, for HTTP/1.1 and HTTP/2, with or without TLS.
+
+You write a handler, a function that takes a request and returns a
+response. {!Httpd.Server} documents requests, responses, the settings and
+the errors.
+
+This package does not open sockets. To run a server, install the package
+for your concurrency library, which also installs this one:
+
+- for Eio, {{:https://ocaml.org/p/navette-eio/latest/doc/index.html}navette-eio};
+- for Lwt, {{:https://ocaml.org/p/navette-lwt/latest/doc/index.html}navette-lwt}, or {{:https://ocaml.org/p/navette-lwt-ssl/latest/doc/index.html}navette-lwt-ssl} to use OpenSSL;
+- for Async, {{:https://ocaml.org/p/navette-async/latest/doc/index.html}navette-async}.
+
+{{:https://ocaml.org/p/navette-httpd-router/latest/doc/index.html}navette-httpd-router} adds routes and middleware, which are functions
+that wrap handlers.
+
+httpd is part of the navette project. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc} presents
+all its packages, and says what may change from one version to the next.

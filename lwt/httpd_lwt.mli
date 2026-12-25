@@ -30,10 +30,8 @@
     [Tls.Config.server]. If it has no
     [alpn_protocols], the server offers those of its [config]. Clients that come
     back can open a connection faster, by resuming their TLS 1.3 session. For
-    this,
-    {!create} adds a {!Httpd.Server.ticket_cache} if the configuration has none.
-    For OpenSSL, see
-    {{:../../navette-lwt-ssl/Httpd_lwt_ssl/index.html}[Httpd_lwt_ssl]}.
+    this, {!create} adds a {!Httpd.Server.ticket_cache} if the configuration
+    has none. To use OpenSSL, see {{:https://ocaml.org/p/navette-lwt-ssl/latest/doc/index.html}navette-lwt-ssl}.
 
     {1 Shutdown}
 

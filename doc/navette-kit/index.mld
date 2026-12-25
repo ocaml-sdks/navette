@@ -1,0 +1,13 @@
+{0 navette-kit}
+
+Functions for the parts of HTTP that a client and a server share: methods,
+headers, URLs, query strings, forms, uploaded files, media types, dates,
+cookies, credentials, redirects, retries and Server-Sent Events.
+
+{!Navette_kit} lists them. They neither read nor write anything, and need
+only OCaml's standard library. They also work with js_of_ocaml and
+wasm_of_ocaml.
+
+httpc and httpd use this package, and it can be used without them. It is
+part of the navette project. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc} presents all its
+packages.

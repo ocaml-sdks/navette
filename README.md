@@ -20,12 +20,9 @@ The documentation is at <https://ocaml-sdks.github.io/navette/>.
 
 ## Getting started
 
-The packages are not on opam yet. To use them, pin the repository, then
-install the driver for your concurrency library. With `-n`, `opam pin`
-does not install every package:
+Install the package for your concurrency library, here Eio:
 
 ```sh
-opam pin add -n git+https://github.com/ocaml-sdks/navette.git
 opam install navette-eio
 ```
 
@@ -96,9 +93,9 @@ These use ocaml-tls for TLS. `navette-eio-ssl` and `navette-lwt-ssl` use
 OpenSSL instead, with the modules `Httpc_eio_ssl`, `Httpd_eio_ssl`,
 `Httpc_lwt_ssl` and `Httpd_lwt_ssl`. There is no OpenSSL package for
 Async yet, because async_ssl does not build with OpenSSL 4.
-`navette-eio-ssl` also needs a development version of eio-ssl: see
-[Building](#building). The Eio packages need OCaml 5.1 or later; the
-others work from OCaml 4.14.
+`navette-eio-ssl` is not on opam yet, because it needs a version of
+eio-ssl that is not released: see [Building](#building). The Eio
+packages need OCaml 5.1 or later; the others work from OCaml 4.14.
 
 At the debug level, ocaml-tls can log the decrypted traffic, passwords and
 tokens included. httpc and httpd turn these messages off, even if your
@@ -148,12 +145,14 @@ between HTTP/1.1 and HTTP/2 when the connection opens. A client can also
 be limited to HTTP/2, with or without TLS, as gRPC requires.
 
 Each step of a request has its own timeout: waiting for a connection,
-connecting, waiting for the response, and reading the body. The error
-says which step ran out of time. A request can also have a limit for all
-its steps. Requests can be cancelled. The bodies of requests and responses can
-be sent and read piece by piece. httpc can decompress gzip responses, with a
-limit on the decompressed size. An error says whether the request may have
-reached the server, so that you know whether it is safe to send it again.
+connecting, waiting for the response, and reading the body. A request can
+also have a limit for all its steps. When a limit runs out, the error says
+which one, and at which step. Requests can be cancelled.
+
+The bodies of requests and responses can be sent and read piece by piece.
+httpc can decompress gzip responses, with a limit on the decompressed
+size. An error says whether the request may have reached the server, so
+that you know whether it is safe to send it again.
 
 httpc does not change the path, the query, or the order and case of the
 headers. It adds only `Host`, the body's length, and `Accept-Encoding:
@@ -237,10 +236,11 @@ An exception in a handler gives the client a 500, and is written to the
 standard error, unless you give an `on_error` function. An `on_refused`
 function gets the requests and the connections that the server turns
 away itself, and the clients that are too slow, which it does not report
-otherwise. A `refusal_page` function replaces the short text of the
-server's own 400s with a page of yours. For an access log, an `on_response` function gets the status of
-each response, the bytes sent, and whether all of it went. A response can
-also have its own such function, `on_sent`.
+otherwise. A `refusal_page` function replaces the short text that the
+server sends with its own 400s by a page of yours. For an access log, an
+`on_response` function gets the status of each response, the bytes sent,
+and whether all of it went. A response can also have its own such
+function, `on_sent`.
 
 An `on_connection` function can refuse a connection before its TLS
 handshake, to limit those of each address for instance. Several servers,

@@ -1,8 +1,6 @@
 (** httpd with Lwt and OpenSSL.
 
-    This driver is
-    {{:../../navette-lwt/Httpd_lwt/index.html}[Httpd_lwt]} with OpenSSL,
-    through [lwt_ssl], for TLS. This program serves a greeting over HTTPS
+    This driver is {!Httpd_lwt} with OpenSSL, through [lwt_ssl], for TLS. This program serves a greeting over HTTPS
     (HTTP/1.1 and HTTP/2):
 
     {[

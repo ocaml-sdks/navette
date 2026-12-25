@@ -1,0 +1,18 @@
+{0 navette-httpd-router}
+
+Routes for the server httpd. The router chooses a handler from the method
+and the path of each request.
+
+The package also has:
+
+- functions that read requests: parameters, forms, uploaded files;
+- functions that build responses: JSON, redirects, cookies;
+- middleware, functions that wrap handlers, for passwords and tokens,
+  requests from other sites (CORS), compression, logs, and limits on time
+  and size.
+
+{!Httpd_router} is the only module. It works with Eio, Lwt and Async: you
+give it the server module that you use, such as [Httpd_eio].
+
+This package is part of the navette project. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc}
+presents all its packages.

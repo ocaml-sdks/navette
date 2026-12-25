@@ -1,8 +1,6 @@
 (** httpd with Eio and OpenSSL.
 
-    This driver is
-    {{:../../navette-eio/Httpd_eio/index.html}[Httpd_eio]} with OpenSSL,
-    through [eio-ssl], for TLS. This program serves a greeting over HTTPS
+    This driver is {!Httpd_eio} with OpenSSL, through [eio-ssl], for TLS. This program serves a greeting over HTTPS
     (HTTP/1.1 and HTTP/2):
 
     {[

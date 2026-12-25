@@ -23,10 +23,9 @@
     [Tls.Config.server]. If it has no
     [alpn_protocols], the server offers those of its [config]. Clients that come
     back can open a connection faster, by resuming their TLS 1.3 session. For
-    this,
-    {!create} adds a {!Httpd.Server.ticket_cache} if the configuration has none.
-    For OpenSSL, see
-    {{:../../navette-eio-ssl/Httpd_eio_ssl/index.html}[Httpd_eio_ssl]}.
+    this, {!create} adds a {!Httpd.Server.ticket_cache} if the configuration
+    has none. To use OpenSSL, see the package
+    [navette-eio-ssl].
 
     {1 Switches and shutdown}
 

@@ -1,0 +1,11 @@
+{0 navette-zstd}
+
+Zstandard compression ([Content-Encoding: zstd]) for the client httpc and
+the server httpd. It uses the C library libzstd, version 1.4.0 or later.
+
+{!Navette_zstd} is the only module. It has a decoder to add to the
+client's settings, and an encoder to give to the server's [compress]
+function.
+
+This package is part of the navette project. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc}
+presents all its packages.

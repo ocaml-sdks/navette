@@ -1,0 +1,8 @@
+{0 navette-wire}
+
+Code that httpc and httpd share. It contains modified copies of httpun and
+h2, the libraries that read and write HTTP/1.1 and HTTP/2. The copies have
+other names, so a program can also use the original libraries.
+
+Do not use this package in your programs: it may change in any version.
+Use httpc or httpd instead. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc} presents them.

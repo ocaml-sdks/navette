@@ -1,0 +1,17 @@
+{0 navette-lwt}
+
+The HTTP client httpc and the HTTP server httpd, for programs that use
+Lwt. It uses ocaml-tls for TLS.
+{{:https://ocaml.org/p/navette-lwt-ssl/latest/doc/index.html}navette-lwt-ssl} uses OpenSSL instead.
+
+The package has two libraries:
+
+- [navette-lwt.httpc], with the module {!Httpc_lwt}, is the client;
+- [navette-lwt.httpd], with the module {!Httpd_lwt}, is the server.
+
+Each module starts with an example. {!Httpc.Client} and {!Httpd.Server}
+document what does not depend on Lwt: requests, responses, settings and
+errors.
+
+This package is part of the navette project. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc}
+presents all its packages.

@@ -22,8 +22,8 @@
     piece by piece, use {!with_response}.
 
     A body is sent as with the other drivers: see the examples of
-    {{:../../navette-eio/Httpc_eio/index.html}[Httpc_eio]} and
-    {{:../../navette-lwt/Httpc_lwt/index.html}[Httpc_lwt]}.
+    {{:https://ocaml.org/p/navette-eio/latest/doc/navette-eio.httpc/Httpc_eio/index.html}[Httpc_eio]} and
+    {{:https://ocaml.org/p/navette-lwt/latest/doc/navette-lwt.httpc/Httpc_lwt/index.html}[Httpc_lwt]}.
 
     {1 Cancellation}
 

@@ -1,0 +1,14 @@
+{0 navette-ws}
+
+WebSockets for the client httpc and the server httpd.
+
+{!Navette_ws} is the only module: {!Navette_ws.Client} opens a WebSocket,
+and {!Navette_ws.Server} accepts them. They work with Eio, Lwt and Async:
+you give them the client or server module that you use, such as
+[Httpc_eio] or [Httpd_eio].
+
+A program receives whole messages, up to a size limit. The library answers
+pings itself.
+
+This package is part of the navette project. {{:https://ocaml.org/p/navette-httpc/latest/doc/index.html}The documentation of httpc}
+presents all its packages.
