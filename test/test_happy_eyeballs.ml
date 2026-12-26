@@ -89,7 +89,7 @@ type answer =
   | No_answer of float
   | Never
 
-let test_host name ?(local_only = false) ?cancel_after ~v6 ~v4 () =
+let test_host name ?(local_only = false) ?family ?cancel_after ~v6 ~v4 () =
   print "== %s" name;
   Vrun.reset ();
   let resolve family =
@@ -122,8 +122,8 @@ let test_host name ?(local_only = false) ?cancel_after ~v6 ~v4 () =
   let message = function Failure m -> m | e -> Printexc.to_string e in
   Vrun.run (fun () ->
       let p =
-        H.connect_host () ~resolve ~ip ~local_only ~attempt ~close ~message
-          "host.test"
+        H.connect_host () ?family ~resolve ~ip ~local_only ~attempt ~close
+          ~message "host.test"
       in
       Option.iter (fun d -> Vrun.after d (fun () -> Vrun.cancel p)) cancel_after;
       let* r =
@@ -171,6 +171,18 @@ let () =
   test_host "local only, none local: refused" ~local_only:true
     ~v6:(Answer (0.01, [ ("r6", Connect 0.01) ]))
     ~v4:(Answer (0.02, [ ("r4", Connect 0.01) ]))
+    ();
+  test_host "IPv4 only: at once, without asking for IPv6" ~family:`Ipv4
+    ~v6:(Answer (0.01, [ ("6a", Connect 0.01) ]))
+    ~v4:(Answer (0.02, [ ("4a", Hang); ("4b", Connect 0.01) ]))
+    ();
+  test_host "IPv6 only, which fails" ~family:`Ipv6
+    ~v6:(Answer (0.01, [ ("6a", Fail 0.1) ]))
+    ~v4:(Answer (0.01, [ ("4a", Connect 0.01) ]))
+    ();
+  test_host "IPv6 only, for a host without any" ~family:`Ipv6
+    ~v6:(Answer (0.01, []))
+    ~v4:(Answer (0.01, [ ("4a", Connect 0.01) ]))
     ();
   test_host "cancelled during the resolution" ~cancel_after:0.02
     ~v6:(Answer (0.1, [ ("6a", Connect 0.01) ]))

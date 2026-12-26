@@ -125,6 +125,7 @@ module Make_runner (T : TLS) = struct
     net : T.tag Eio.Net.ty Eio.Resource.t;
     clock : float Eio.Time.clock_ty Eio.Resource.t;
     tls : T.config;
+    family : [ `Any | `Ipv4 | `Ipv6 ];
   }
 
   (* A monotonic clock: setting the system's clock moves no deadline. *)
@@ -317,7 +318,7 @@ module Make_runner (T : TLS) = struct
      until one connects (RFC 8305). *)
   let connect_raw ~cancelled ~waits scope ~host ~port ~local_only =
     match
-      Race.connect_host scope
+      Race.connect_host scope ~family:scope.family
         ~resolve:(resolve ~cancelled ~waits ~host ~port)
         ~ip ~local_only ~attempt:(connect_one scope)
         ~close:(fun (_, release, _, _) ->
@@ -377,8 +378,12 @@ module Make_runner (T : TLS) = struct
     }
 
   (* For SOCKS5: IPv6 addresses first, then IPv4 ones, resolved concurrently. *)
-  let resolve _ host =
-    let ips family = List.filter_map ip (resolve ~host ~port:0 family) in
+  let resolve scope host =
+    let ips family =
+      if Httpc.Happy_eyeballs.uses scope.family family then
+        List.filter_map ip (resolve ~host ~port:0 family)
+      else []
+    in
     let v6, v4 =
       try Eio.Fiber.pair (fun () -> ips `V6) (fun () -> ips `V4) with
       | Eio.Cancel.Cancelled _ as e -> raise e
@@ -657,6 +662,9 @@ let create ?tls ?certificate ?config ?on_error ?on_event ~sw ~net ~clock () =
         net :> [ `Generic ] Eio.Net.ty Eio.Resource.t;
         clock :> float Eio.Time.clock_ty Eio.Resource.t;
         tls = ();
+        family =
+          (Option.value config ~default:Httpc.Client.default_config)
+            .address_family;
       }
   in
   let hook = Eio.Switch.on_release_cancellable sw (fun () -> close c) in

@@ -190,7 +190,13 @@ let main ca_file =
   print "open: %d" (Httpc_lwt_ssl.connections client);
   let* () = Lwt_unix.sleep 2.5 in
   print "open after 2.5 s: %d" (Httpc_lwt_ssl.connections client);
-  List.iter Httpc_lwt_ssl.close [ client; pinging; stranger ];
+  let v6 =
+    Httpc_lwt_ssl.create ~config:{ config with address_family = `Ipv6 } ()
+  in
+  let* r = Httpc_lwt_ssl.send v6 `GET "https://127.0.0.1:1/" in
+  print "IPv6 only: %s"
+    (match r with Ok _ -> "ok" | Error e -> C.error_to_string e);
+  List.iter Httpc_lwt_ssl.close [ client; pinging; stranger; v6 ];
   print "== client certificates";
   let h2_ok ~wake ~silence:_ reqd =
     H2.Reqd.respond_with_string reqd
@@ -441,7 +447,7 @@ let test_shutdown_write context =
           (Printf.sprintf "the peer read %S, %s, TCP's end: %b" read how tcp_end);
         ssl_write ssl "bye")
   in
-  let scope = { R.tls = Httpc_lwt_ssl.openssl context } in
+  let scope = { R.tls = Httpc_lwt_ssl.openssl context; family = `Any } in
   let host = "127.0.0.1" in
   let* s = R.connect scope ~host ~port ~local_only:true ~on_cancel:ignore in
   let* s, _ = R.start_tls scope s ~host ~port ~alpn:[] in

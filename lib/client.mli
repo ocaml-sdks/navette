@@ -376,6 +376,20 @@ type config = {
       (** Seconds to open a connection: TCP, a proxy's tunnel, and TLS,
           together. Past it, the requests that wait for the connection fail
           with a [`Timeout] in the phase [`Connect], and [sent = false]. *)
+  address_family : [ `Any | `Ipv4 | `Ipv6 ];
+      (** Which addresses the client connects to. With [`Any], the default,
+          a host that has both IPv6 and IPv4 addresses is tried over both,
+          IPv6 first, and the first connection that opens is used. With
+          [`Ipv4] or [`Ipv6], the client asks for the addresses of that family
+          only, like curl with [-4] or [-6]. This helps with a server that
+          only accepts some client addresses, or counts requests for each
+          address. A host with no address of that family, or a URL with an
+          address of the other one, fails with [`Connect] and [sent = false].
+
+          Through a proxy, this is about the connection to the proxy, which
+          chooses how to reach the host. With socks5://, for which the client
+          resolves the host's name, it is also about the address given to the
+          proxy. *)
   protocols : protocol list;
       (** The protocols that the client speaks. With https, the server
           chooses among those offered, when the connection opens. *)
@@ -574,6 +588,7 @@ val default_config : config
     - [http2_busy_ping = infinity]: no PINGs while busy
     - [http2_stream_window = 4 * 1024 * 1024]: 4 MiB
     - [connect_timeout = 20.]
+    - [address_family = `Any]: IPv6 and IPv4
     - [protocols = [`Http1; `Http2]]
     - [ping_timeout = 5.]
     - [max_lifetime = 600.]
@@ -1299,7 +1314,9 @@ module type RUNNER = sig
       ({!Httpc.Happy_eyeballs.is_local}), and fails with
       {!Httpc.Happy_eyeballs.refused_message} if the host has no other.
       The drivers resolve and connect with
-      {!Httpc.Happy_eyeballs.Make.connect_host}.
+      {!Httpc.Happy_eyeballs.Make.connect_host}. The client does not give
+      the [address_family] of its configuration: a driver keeps it in its
+      scope, for [connect] and {!resolve}.
 
       It calls [on_cancel] with a function that stops it, which the client
       calls when [connect_timeout] passes. The attempts then end, their

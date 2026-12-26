@@ -149,6 +149,7 @@ let test_shutdown_write context (env : Eio_unix.Stdenv.base) =
       net = (env#net :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t);
       clock = (env#clock :> float Eio.Time.clock_ty Eio.Resource.t);
       tls = Httpc_eio_ssl.openssl context;
+      family = `Any;
     }
   in
   let host = "127.0.0.1" in
@@ -781,5 +782,15 @@ let () =
   Httpc_eio.close ocaml_tls;
   Httpc_eio_ssl.close client;
   Httpc_eio_ssl.close stranger;
+  let v6 =
+    Httpc_eio_ssl.create
+      ~config:{ config with address_family = `Ipv6 }
+      ~sw ~net ~clock ()
+  in
+  print "IPv6 only: %s"
+    (match Httpc_eio_ssl.send v6 `GET "https://127.0.0.1:1/" with
+    | Ok _ -> "ok"
+    | Error e -> C.error_to_string e);
+  Httpc_eio_ssl.close v6;
   (* The servers' connections would keep the switch open. *)
   exit 0

@@ -90,6 +90,19 @@
 0.01s: IPv6 answer
 0.02s: IPv4 answer
 0.02s: failed: host.test: not a local address (192.0.2.1): refused in cleartext (http://)
+== IPv4 only: at once, without asking for IPv6
+0.02s: IPv4 answer
+0.02s: try 4a
+0.27s: try 4b
+0.28s: cancel 4a
+0.28s: connected to 4b
+== IPv6 only, which fails
+0.01s: IPv6 answer
+0.01s: try 6a
+0.11s: failed: 6a refused
+== IPv6 only, for a host without any
+0.01s: IPv6 answer
+0.01s: failed: host.test: no IPv6 address
 == cancelled during the resolution
 0.02s: cancelled
 0.10s: IPv6 answer

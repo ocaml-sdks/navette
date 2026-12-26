@@ -133,6 +133,7 @@ type config = {
   http2_busy_ping : float;
   http2_stream_window : int;
   connect_timeout : float;
+  address_family : [ `Any | `Ipv4 | `Ipv6 ];
   protocols : protocol list;
   ping_timeout : float;
   max_lifetime : float;
@@ -161,6 +162,7 @@ let default_config =
     http2_busy_ping = infinity;
     http2_stream_window = Connection.default_stream_window;
     connect_timeout = 20.;
+    address_family = `Any;
     protocols = [ `Http1; `Http2 ];
     ping_timeout = 5.;
     max_lifetime = 600.;
@@ -2009,17 +2011,30 @@ module Make (R : RUNNER) = struct
                           (Failure (Happy_eyeballs.refused_message h.name [ a ])))
                       else return (Some a)
                     in
+                    let family = t.config.address_family in
+                    let usable a =
+                      Happy_eyeballs.uses family
+                        (match a with Ipaddr.V4 _ -> `V4 | V6 _ -> `V6)
+                    in
                     let* address =
                       match (p.kind, Ipaddr.of_string h.name) with
-                      | Socks5, Ok a -> local a
+                      | Socks5, Ok a when usable a -> local a
+                      | Socks5, Ok _ ->
+                          at_proxy := false;
+                          R.fail
+                            (Failure
+                               (h.name ^ ": " ^ Happy_eyeballs.no_address family))
                       | Socks5, Error _ -> (
                           at_proxy := false;
                           let* addresses = R.resolve t.scope h.name in
                           at_proxy := true;
-                          match addresses with
+                          match List.filter usable addresses with
                           | [] ->
                               at_proxy := false;
-                              R.fail (Failure (h.name ^ ": no address"))
+                              R.fail
+                                (Failure
+                                   (h.name ^ ": "
+                                   ^ Happy_eyeballs.no_address family))
                           | a :: _ -> local a)
                       | Socks5h, _ | (Http | Https), _ -> return None
                     in

@@ -84,6 +84,11 @@ the proxy got: a loopback address
 == the runner's resolver, for socks5://
 127.0.0.1: 127.0.0.1
 localhost has 127.0.0.1: true
+127.0.0.1, IPv6 only: 0
+== address_family
+200 you asked for /v4
+cannot connect: ::1: no IPv4 address (the request was not sent)
+cannot connect: 127.0.0.1: no IPv6 address (the request was not sent)
 == client certificates
 HTTP/1.1, TLS 1.3, the right one:
 200 HTTP/1.1

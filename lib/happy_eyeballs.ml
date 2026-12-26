@@ -12,6 +12,16 @@ let interleave ~is_ipv6 addresses =
 
 let delay = 0.25
 let resolution_delay = 0.05
+
+let uses family f =
+  match family with `Any -> true | `Ipv4 -> f = `V4 | `Ipv6 -> f = `V6
+
+let no_address family =
+  match family with
+  | `Any -> "no address"
+  | `Ipv4 -> "no IPv4 address"
+  | `Ipv6 -> "no IPv6 address"
+
 let link6 = Ipaddr.V6.Prefix.of_string_exn "fe80::/10"
 
 let rec is_local = function
@@ -137,11 +147,13 @@ struct
           stop_all ())
 
   let connect_host scope ?(delay = delay) ?(resolution_delay = resolution_delay)
-      ~resolve ~ip ~local_only ~attempt ~close ~message host =
+      ?(family = `Any) ~resolve ~ip ~local_only ~attempt ~close ~message host =
     R.wait (fun k ->
         let finished = ref false in
-        (* Each family's answer: [None] while its query runs. *)
-        let v6 = ref None and v4 = ref None in
+        (* Each family's answer: [None] while its query runs. One that is not
+           to be used has no address, at once. *)
+        let unasked f = if uses family f then None else Some [] in
+        let v6 = ref (unasked `V6) and v4 = ref (unasked `V4) in
         let started = ref false in
         let pending = ref [] in
         let running = ref 0 in
@@ -174,7 +186,7 @@ struct
           | e :: _, _, _ -> message e
           | [], (_ :: _ as l), _ -> refused_message host (List.rev l)
           | [], [], e :: _ -> host ^ ": " ^ message e
-          | [], [], [] -> host ^ ": no address"
+          | [], [], [] -> host ^ ": " ^ no_address family
         in
         let rec start_next () =
           cancel_timer ();
@@ -266,8 +278,7 @@ struct
                   arrived family [];
                   R.return ()))
         in
-        query `V6;
-        query `V4;
+        List.iter (fun f -> if uses family f then query f) [ `V6; `V4 ];
         fun () ->
           finished := true;
           stop_all ())

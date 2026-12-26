@@ -73,7 +73,12 @@ module type TLS = sig
 end
 
 module Make_runner (T : TLS) : sig
-  type scope = { tls : T.config }
+  type scope = {
+    tls : T.config;
+    family : [ `Any | `Ipv4 | `Ipv6 ];
+        (** The [address_family] of the client's configuration: the runner
+            does the resolution. *)
+  }
 
   include
     Httpc.Client.RUNNER

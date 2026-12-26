@@ -60,6 +60,7 @@ extend them.
   curl, or from the configuration.
 - For a host with IPv6 and IPv4 addresses, httpc tries both, a short
   delay apart, and keeps the first connection that opens (RFC 8305).
+  `config.address_family` limits it to one of the two.
 - `upgrade` switches a connection to another protocol, such as
   WebSocket.
 - Protection against hostile servers: limits on the size of the headers

@@ -674,7 +674,7 @@ let fetch ?(headers = []) ?(label = "") client url =
    to any host, unless the test says otherwise. *)
 let test name ?(proxy = proxy_url) ?(no_proxy = "") ?(tls = C.No_tls)
     ?(cleartext = C.Cleartext_anywhere) ?(cleartext_proxy_password = false)
-    ?(protocols = C.default_config.protocols) f =
+    ?(protocols = C.default_config.protocols) ?(address_family = `Any) f =
   print "== %s" name;
   Vrun.reset ();
   let config =
@@ -684,6 +684,7 @@ let test name ?(proxy = proxy_url) ?(no_proxy = "") ?(tls = C.No_tls)
       cleartext;
       cleartext_proxy_password;
       protocols;
+      address_family;
     }
   in
   let client = Client.create ~tls ~config () in
@@ -1425,6 +1426,27 @@ let () =
         (Socks_open
            { auth = None; origin = origin ~tls:(server_tls [ "http/1.1" ]) });
       fetch client "https://example.test/")
+
+let () =
+  List.iter
+    (fun (name, address_family) ->
+      test ("socks5, the client resolves the name: " ^ name)
+        ~address_family ~proxy:"socks5://proxy.test:3128" (fun client ->
+          let v4 = Ipaddr.of_string_exn "192.0.2.1"
+          and v6 = Ipaddr.of_string_exn "2001:db8::1" in
+          (Vrun.addresses :=
+             function
+             | "both.test" -> Some [ v6; v4 ]
+             | "v4.test" -> Some [ v4 ]
+             | "v6.test" -> Some [ v6 ]
+             | _ -> None);
+          socks_proxy (Socks_open { auth = None; origin });
+          let* () = fetch client "http://both.test/" in
+          let* () = fetch client "http://v4.test/" in
+          let* () = fetch client "http://v6.test/" in
+          let* () = fetch client "http://192.0.2.1/" in
+          fetch client "http://[2001:db8::1]/"))
+    [ ("IPv4 only", `Ipv4); ("IPv6 only", `Ipv6) ]
 
 let () =
   test "socks5, a name without an address" ~proxy:"socks5://proxy.test:3128"

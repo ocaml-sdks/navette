@@ -352,4 +352,9 @@ let create ?(tls = Httpc.Client.Runner_tls) ?certificate ?config ?on_error
   | Ocaml_tls _ | Ocaml_tls_deferred _ -> Httpc_lwt.seed_rng ()
   | _ -> ());
   create ~tls ?certificate ?config ?on_error ?on_event
-    { Runner.tls = { ctx = make_context ~tls ~certificate ctx } }
+    {
+      Runner.tls = { ctx = make_context ~tls ~certificate ctx };
+      family =
+        (Option.value config ~default:Httpc.Client.default_config)
+          .address_family;
+    }

@@ -25,6 +25,7 @@ let runner_scope ~sw ~(net : _ Eio.Net.t) ~(clock : _ Eio.Time.clock) =
     net :> [ `Generic ] Eio.Net.ty Eio.Resource.t;
     clock :> float Eio.Time.clock_ty Eio.Resource.t;
     tls = ();
+    family = `Any;
   }
 
 (* A domain ends once its threads have: those of the name lookups too. *)
@@ -392,6 +393,18 @@ let () =
     (List.mem
        (Ipaddr.of_string_exn "127.0.0.1")
        (Httpc_eio.Runner.resolve scope "localhost"));
+  print "127.0.0.1, IPv6 only: %d"
+    (List.length
+       (Httpc_eio.Runner.resolve { scope with family = `Ipv6 } "127.0.0.1"));
+  print "== address_family";
+  let family address_family =
+    Httpc_eio.create ~config:{ config with address_family } ~sw ~net ~clock ()
+  in
+  let v4 = family `Ipv4 and v6 = family `Ipv6 in
+  fetch v4 (Printf.sprintf "http://localhost:%d/v4" l.port);
+  fetch v4 "http://[::1]:1/";
+  fetch v6 "http://127.0.0.1:1/";
+  List.iter Httpc_eio.close [ v4; v6 ];
   print "== client certificates";
   (* Servers that want a certificate signed by the clients' CA. *)
   let h2_ok ~wake ~silence:_ reqd =

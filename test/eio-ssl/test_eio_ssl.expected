@@ -151,3 +151,4 @@ finite-field Diffie-Hellman only (TLS 1.2, a 2048-bit group): ocaml-tls refused,
 no TLS: the server answers in cleartext: ocaml-tls refused, OpenSSL refused
 (control) a valid certificate: ocaml-tls 200, OpenSSL 200
 (control) a valid chain, through an intermediate CA: ocaml-tls 200, OpenSSL 200
+IPv6 only: cannot connect: 127.0.0.1: no IPv6 address (the request was not sent)

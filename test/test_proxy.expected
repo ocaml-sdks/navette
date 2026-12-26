@@ -500,6 +500,26 @@
   200 HTTP/1.1 /
   the proxy's connection 1 got "\005\001\000\005\001\000\004 \001\r\184\000\000\000\000\000\000\000\000\000\000\000\001\001\187"
   connections opened: 1
+== socks5, the client resolves the name: IPv4 only
+  200 HTTP/1.1 /
+  200 HTTP/1.1 /
+  cannot connect: v6.test: no IPv4 address (the request was not sent) [sent = false]
+  200 HTTP/1.1 /
+  cannot connect: 2001:db8::1: no IPv4 address (the request was not sent) [sent = false]
+  the proxy's connection 1 got "\005\001\000\005\001\000\001\192\000\002\001\000P"
+  the proxy's connection 2 got "\005\001\000\005\001\000\001\192\000\002\001\000P"
+  the proxy's connection 3 got "\005\001\000\005\001\000\001\192\000\002\001\000P"
+  connections opened: 5
+== socks5, the client resolves the name: IPv6 only
+  200 HTTP/1.1 /
+  cannot connect: v4.test: no IPv6 address (the request was not sent) [sent = false]
+  200 HTTP/1.1 /
+  cannot connect: 192.0.2.1: no IPv6 address (the request was not sent) [sent = false]
+  200 HTTP/1.1 /
+  the proxy's connection 1 got "\005\001\000\005\001\000\004 \001\r\184\000\000\000\000\000\000\000\000\000\000\000\001\000P"
+  the proxy's connection 2 got "\005\001\000\005\001\000\004 \001\r\184\000\000\000\000\000\000\000\000\000\000\000\001\000P"
+  the proxy's connection 3 got "\005\001\000\005\001\000\004 \001\r\184\000\000\000\000\000\000\000\000\000\000\000\001\000P"
+  connections opened: 5
 == socks5, a name without an address
   cannot connect: nowhere.test: no address (the request was not sent) [sent = false]
   connections opened: 1

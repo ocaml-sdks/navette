@@ -21,6 +21,14 @@ val resolution_delay : float
 (** How long the IPv4 addresses, when they come first, wait for the IPv6
     ones: 50 ms, as RFC 8305 recommends. *)
 
+val uses : [ `Any | `Ipv4 | `Ipv6 ] -> [ `V6 | `V4 ] -> bool
+(** Whether a client with this [address_family]
+    ({!Httpc.Client.type-config}) uses the addresses of that family. *)
+
+val no_address : [ `Any | `Ipv4 | `Ipv6 ] -> string
+(** The error for a host without an address that may be used: "no address",
+    "no IPv4 address" or "no IPv6 address". *)
+
 val is_local : Ipaddr.t -> bool
 (** Whether an address is a loopback ([127.0.0.0/8], [::1]) or link-local
     one ([169.254.0.0/16], [fe80::/10]), IPv4-mapped IPv6 addresses
@@ -85,6 +93,7 @@ end) : sig
     R.scope ->
     ?delay:float ->
     ?resolution_delay:float ->
+    ?family:[ `Any | `Ipv4 | `Ipv6 ] ->
     resolve:([ `V6 | `V4 ] -> 'addr list R.io) ->
     ip:('addr -> Ipaddr.t option) ->
     local_only:bool ->
@@ -108,11 +117,14 @@ end) : sig
       the families is IPv6 first, whatever the system's preference
       ([gai.conf]); within a family, the resolver's.
 
+      With [family] [`Ipv4] or [`Ipv6], only the addresses of that family are
+      asked for and tried, at once. By default, it is [`Any]: both.
+
       With [local_only], the addresses that are not local ({!is_local}, by
       [ip]) are left out, and a host with only such addresses fails with
       {!refused_message}.
 
       The error is the message of the last attempt's failure, by [message],
       else the refusal, else the host and the failure of a query, else
-      "no address". *)
+      {!no_address}. *)
 end

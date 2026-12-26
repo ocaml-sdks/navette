@@ -1050,6 +1050,14 @@ with the RFC: IPv6 goes first, whatever the system's preference
 package happy-eyeballs does the same, but its versions since 2.0 are
 under the AGPL, which would bind the programs that use httpc.
 
+`config.address_family` limits the client to one family: the other is
+not asked for, and the attempts start without waiting for it. The driver
+keeps it in its runner's scope, because the resolution is the driver's:
+the signature `RUNNER` says nothing of it, and a runner of one's own has
+to follow it by itself. Through a proxy, it is about the connection to
+the proxy, and with socks5://, also about the address that the client
+gives it, which the client checks whatever the runner.
+
 By default, http URLs only work for local addresses, that is, loopback
 and link-local ones (`config.cleartext`). This way, a URL written
 `http://` by mistake does not send an API key unencrypted over the

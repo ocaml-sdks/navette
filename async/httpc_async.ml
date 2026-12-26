@@ -202,7 +202,7 @@ module Make_runner (T : TLS) = struct
   let now () = Mtime.Span.to_float_ns (Mtime_clock.elapsed ()) *. 1e-9
   let yield = Async_kernel.Async_kernel_scheduler.yield
 
-  type scope = { tls : T.config }
+  type scope = { tls : T.config; family : [ `Any | `Ipv4 | `Ipv6 ] }
 
   (* Background tasks and timers serve every request: they run outside
      the interrupt context of the request that starts them. *)
@@ -317,8 +317,8 @@ module Make_runner (T : TLS) = struct
           not (Httpc.Happy_eyeballs.is_mapped ~host (ip a))))
 
   let connect_raw scope ~host ~port ~local_only =
-    Race.connect_host scope ~resolve:(resolve ~host ~port) ~ip ~local_only
-      ~attempt ~close:close_fd ~message host
+    Race.connect_host scope ~family:scope.family ~resolve:(resolve ~host ~port)
+      ~ip ~local_only ~attempt ~close:close_fd ~message host
     >>= function
     | Ok fd -> return fd
     | Error m -> failwith m
@@ -348,10 +348,12 @@ module Make_runner (T : TLS) = struct
         failwith "the connection attempt was stopped"
 
   (* For SOCKS5: IPv6 addresses first, then IPv4 ones, resolved concurrently. *)
-  let resolve _ host =
+  let resolve scope host =
     let ips family =
-      Async_kernel.Monitor.try_with ~extract_exn:true ~rest:`Log (fun () ->
-          Deferred.map (resolve ~host ~port:0 family) ~f:(List.filter_map ip))
+      if not (Httpc.Happy_eyeballs.uses scope.family family) then return (Ok [])
+      else
+        Async_kernel.Monitor.try_with ~extract_exn:true ~rest:`Log (fun () ->
+            Deferred.map (resolve ~host ~port:0 family) ~f:(List.filter_map ip))
     in
     Deferred.both (ips `V6) (ips `V4) >>= function
     | Ok v6, Ok v4 ->
@@ -362,7 +364,7 @@ module Make_runner (T : TLS) = struct
     | Error e, _ | _, Error e -> failwith (message e)
 
   (* TLS on the socket, by [T]: the socket is closed if it fails. *)
-  let start_tls { tls } s ~host ~port ~alpn =
+  let start_tls { tls; _ } s ~host ~port ~alpn =
     catch
       (fun () ->
         T.connect tls ~host ~port ~alpn s.fd >>= fun (flow, chosen) ->
@@ -518,4 +520,10 @@ let system_tls () =
 let create ?tls ?certificate ?config ?on_error ?on_event () =
   seed_rng ();
   let tls = match tls with Some t -> t | None -> system_tls () in
-  create ~tls ?certificate ?config ?on_error ?on_event { Runner.tls = () }
+  create ~tls ?certificate ?config ?on_error ?on_event
+    {
+      Runner.tls = ();
+      family =
+        (Option.value config ~default:Httpc.Client.default_config)
+          .address_family;
+    }

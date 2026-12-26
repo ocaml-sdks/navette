@@ -389,6 +389,18 @@ let main () =
           [ ("right", Some right); ("none", None); ("wrong", Some wrong) ])
       [ ("HTTP/1.1", asking1); ("HTTP/2", asking2) ]
   in
+  print "== address_family";
+  let family address_family =
+    Httpc_async.create ~config:{ config with address_family } ()
+  in
+  let v4 = family `Ipv4 and v6 = family `Ipv6 in
+  let* () = fetch v4 (Printf.sprintf "http://localhost:%d/v4" l.port) in
+  let* () = fetch v4 "http://[::1]:1/" in
+  let* () = fetch v6 "http://127.0.0.1:1/" in
+  let scope = { Httpc_async.Runner.tls = (); family = `Ipv6 } in
+  let* a = Httpc_async.Runner.resolve scope "127.0.0.1" in
+  print "127.0.0.1, IPv6 only, for socks5://: %d" (List.length a);
+  List.iter Httpc_async.close [ v4; v6 ];
   List.iter Httpc_async.close
     [ client; capped; single; secure; secure2; shared; pinging ];
   return ()

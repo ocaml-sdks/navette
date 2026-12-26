@@ -176,7 +176,9 @@ When a host has both IPv6 and IPv4 addresses, httpc tries them in turn,
 a quarter of a second apart, and keeps the first connection that opens.
 If the IPv6 address does not answer, the request loses a quarter of a
 second instead of a whole timeout. RFC 8305 describes this method, known
-as "happy eyeballs".
+as "happy eyeballs". The `address_family` setting makes httpc use only
+IPv4 or only IPv6, for example for a server that only accepts requests
+from some IPv4 addresses.
 
 httpc also supports client certificates, with both TLS libraries. When a
 server agrees to switch to another protocol, such as WebSocket, httpc

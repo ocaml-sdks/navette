@@ -900,6 +900,7 @@ let run_seed seed =
       (* Without a draw of its own, so that the seeds keep their runs. *)
       http2_stream_window =
         (if seed mod 3 = 0 then 65535 else C.default_config.http2_stream_window);
+      address_family = `Any;
       connect_timeout = 0.5 +. Random.State.float rng 3.;
       protocols =
         (if !focus <> `Any || Random.State.int rng 4 > 0 then [ `Http1; `Http2 ]

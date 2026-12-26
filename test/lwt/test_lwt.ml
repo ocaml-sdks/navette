@@ -230,11 +230,23 @@ let main () =
   in
   List.iter (print "the proxy got: %s") (List.rev sr.socks_requests);
   print "== the runner's resolver, for socks5://";
-  let* a = Httpc_lwt.Runner.resolve { Httpc_lwt.Runner.tls = () } "127.0.0.1" in
+  let scope = { Httpc_lwt.Runner.tls = (); family = `Any } in
+  let* a = Httpc_lwt.Runner.resolve scope "127.0.0.1" in
   print "127.0.0.1: %s" (String.concat ", " (List.map Ipaddr.to_string a));
-  let* a = Httpc_lwt.Runner.resolve { Httpc_lwt.Runner.tls = () } "localhost" in
+  let* a = Httpc_lwt.Runner.resolve scope "localhost" in
   print "localhost has 127.0.0.1: %b"
     (List.mem (Ipaddr.of_string_exn "127.0.0.1") a);
+  let* a = Httpc_lwt.Runner.resolve { scope with family = `Ipv6 } "127.0.0.1" in
+  print "127.0.0.1, IPv6 only: %d" (List.length a);
+  print "== address_family";
+  let family address_family =
+    Httpc_lwt.create ~config:{ config with address_family } ()
+  in
+  let v4 = family `Ipv4 and v6 = family `Ipv6 in
+  let* () = fetch v4 (Printf.sprintf "http://localhost:%d/v4" l.port) in
+  let* () = fetch v4 "http://[::1]:1/" in
+  let* () = fetch v6 "http://127.0.0.1:1/" in
+  List.iter Httpc_lwt.close [ v4; v6 ];
   print "== large (>128 KiB) upload & iter_slices over HTTP/1.1 and HTTP/2";
   let big = String.init 150_000 (fun i -> Char.chr (65 + (i mod 26))) in
   let h1_big ~wake:_ ~close:_ reqd =

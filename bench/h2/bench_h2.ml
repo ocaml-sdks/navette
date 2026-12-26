@@ -314,6 +314,7 @@ module Eio_bench = struct
                 net :> [ `Generic ] Eio.Net.ty Eio.Resource.t;
                 clock :> float Eio.Time.clock_ty Eio.Resource.t;
                 tls = ();
+                family = `Any;
               }
           in
           let module O = One (H2c_client) in
@@ -413,7 +414,10 @@ module Lwt_bench = struct
     let send, opened =
       match tls with
       | "none" when proto = "h2" ->
-          let c = H2c_client.create ~tls:client_tls ~config { R.tls = () } in
+          let c =
+            H2c_client.create ~tls:client_tls ~config
+              { R.tls = (); family = `Any }
+          in
           let module O = One (H2c_client) in
           (O.f c, fun () -> (H2c_client.stats c).Httpc.Client.opened)
       | "openssl" ->

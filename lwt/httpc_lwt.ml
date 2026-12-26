@@ -105,7 +105,7 @@ module Make_runner (T : TLS) = struct
 
   let yield = Lwt.pause
 
-  type scope = { tls : T.config }
+  type scope = { tls : T.config; family : [ `Any | `Ipv4 | `Ipv6 ] }
 
   let spawn _ f = Lwt.async f
 
@@ -230,8 +230,9 @@ module Make_runner (T : TLS) = struct
 
   let connect_raw scope ~host ~port ~local_only =
     Lwt.bind
-      (Race.connect_host scope ~resolve:(resolve ~host ~port) ~ip ~local_only
-         ~attempt ~close:close_fd ~message host)
+      (Race.connect_host scope ~family:scope.family
+         ~resolve:(resolve ~host ~port) ~ip ~local_only ~attempt ~close:close_fd
+         ~message host)
       (function Ok fd -> Lwt.return fd | Error m -> Lwt.fail (Failure m))
 
   (* Stopped by the client: the attempts are cancelled. A connection that
@@ -264,9 +265,10 @@ module Make_runner (T : TLS) = struct
            | e -> Lwt.fail e))
 
   (* For SOCKS5: IPv6 addresses first, then IPv4 ones, resolved concurrently. *)
-  let resolve _ host =
+  let resolve scope host =
     let ips family =
-      Lwt.map (List.filter_map ip) (resolve ~host ~port:0 family)
+      if not (Httpc.Happy_eyeballs.uses scope.family family) then return []
+      else Lwt.map (List.filter_map ip) (resolve ~host ~port:0 family)
     in
     Lwt.catch
       (fun () ->
@@ -284,7 +286,7 @@ module Make_runner (T : TLS) = struct
   (* TLS on the socket, by [T]: the socket is closed if it fails. Guarded by
      [with_active] so a concurrent [close] defers closing [s.fd] until the
      handshake exits. *)
-  let start_tls { tls } s ~host ~port ~alpn =
+  let start_tls { tls; _ } s ~host ~port ~alpn =
     if s.closed then Lwt.fail (Failure "the connection closed")
     else
       with_active s (fun () ->
@@ -499,4 +501,10 @@ let create ?tls ?certificate ?config ?on_error ?on_event () =
   ignore_sigpipe ();
   seed_rng ();
   let tls = match tls with Some t -> t | None -> system_tls () in
-  create ~tls ?certificate ?config ?on_error ?on_event { Runner.tls = () }
+  create ~tls ?certificate ?config ?on_error ?on_event
+    {
+      Runner.tls = ();
+      family =
+        (Option.value config ~default:Httpc.Client.default_config)
+          .address_family;
+    }

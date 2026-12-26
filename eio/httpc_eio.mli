@@ -99,6 +99,9 @@ module Make_runner (T : TLS) : sig
     net : T.tag Eio.Net.ty Eio.Resource.t;
     clock : float Eio.Time.clock_ty Eio.Resource.t;
     tls : T.config;
+    family : [ `Any | `Ipv4 | `Ipv6 ];
+        (** The [address_family] of the client's configuration: the runner
+            does the resolution. *)
   }
 
   include Httpc.Client.RUNNER with type 'a io = 'a and type scope := scope

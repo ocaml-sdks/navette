@@ -333,6 +333,9 @@ let create ?(tls = Httpc.Client.Runner_tls) ?certificate ?config ?on_error
         net :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t;
         clock :> float Eio.Time.clock_ty Eio.Resource.t;
         tls = { ctx = make_context ~tls ~certificate ctx };
+        family =
+          (Option.value config ~default:Httpc.Client.default_config)
+            .address_family;
       }
   in
   let hook = Eio.Switch.on_release_cancellable sw (fun () -> close c) in
