@@ -141,6 +141,8 @@ front page of the documentation says what stays the same.
 Each package contains a client library and a server library:
 
 - `navette-eio`: `Httpc_eio` and `Httpd_eio`, for Eio with ocaml-tls.
+  `Navette_eio_tasks` runs their background fibers, and can serve to write
+  a driver.
 - `navette-lwt`: `Httpc_lwt` and `Httpd_lwt`, for Lwt with ocaml-tls.
 - `navette-async`: `Httpc_async` and `Httpd_async`, for Async with
   ocaml-tls.

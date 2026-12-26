@@ -3,12 +3,15 @@
 The HTTP client httpc and the HTTP server httpd, for programs that use
 Eio. It uses ocaml-tls for TLS, and needs OCaml 5.1 or later.
 
-The package has two libraries:
+The package has three libraries:
 
 - [navette-eio.httpc], with the module {!Httpc_eio}, is the client;
-- [navette-eio.httpd], with the module {!Httpd_eio}, is the server.
+- [navette-eio.httpd], with the module {!Httpd_eio}, is the server;
+- [navette-eio.tasks], with the module {!Navette_eio_tasks}, runs the
+  background fibers of the other two. Programs do not need it, but those who
+  write a driver or a protocol of their own may.
 
-Each module starts with an example. {!Httpc.Client} and {!Httpd.Server}
+{!Httpc_eio} and {!Httpd_eio} start with an example. {!Httpc.Client} and {!Httpd.Server}
 document what does not depend on Eio: requests, responses, settings and
 errors.
 
