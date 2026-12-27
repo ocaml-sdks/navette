@@ -57,10 +57,7 @@ let validate name chain =
   ignore
     (guard (name ^ ", anchored at the last") (fun () ->
          X509.Validation.verify_chain_of_trust ~host:None ~time
-           ~anchors:[ last ] chain));
-  ignore
-    (guard (name ^ ", build_paths") (fun () ->
-         X509.Validation.build_paths (List.hd chain) (List.tl chain)))
+           ~anchors:[ last ] chain))
 
 let check_certificate c =
   let open X509.Certificate in

@@ -478,8 +478,8 @@ let () =
   print "== TLS, a certificate that x509 cannot decode";
   (* A certificate whose CRL reason is 7, which RFC 5280 does not assign:
      the server's has 6, made 7 on the way, in TLS 1.2's clear
-     Certificate message. x509 1.2.0 raises Not_found on it
-     (mirleft/ocaml-x509#202). *)
+     Certificate message. x509 raises Not_found on it before 1.3.0
+     (mirleft/ocaml-x509#202), and returns an error since. *)
   let key = X509.Private_key.generate `ED25519 in
   let cert =
     let now = Ptime_clock.now () in
@@ -513,7 +513,13 @@ let () =
   in
   run ~patch c s;
   print "ready: %b, failure: %s" (C.is_ready c)
-    (Option.value ~default:"none" (C.failure c))
+    (match C.failure c with
+    | Some
+        ( "TLS: Not_found"
+        | "TLS: bad certificate: couldn't decode some certificates" ) ->
+        "it cannot be decoded"
+    | Some failure -> failure
+    | None -> "none")
 
 (* Switching protocols *)
 

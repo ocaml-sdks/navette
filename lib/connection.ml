@@ -1356,7 +1356,7 @@ let received t data =
       match engine t Tls.Engine.handle_tls st bytes with
       | exception e ->
           (* ocaml-tls returns its failures, but what it calls may raise:
-               x509 1.2.0 raises [Not_found] on a certificate with a CRL
+               x509 before 1.3.0 raises [Not_found] on a certificate with a CRL
                reason that RFC 5280 does not assign (mirleft/ocaml-x509#202).
                The connection fails, without an alert, as the state is
                lost. *)
