@@ -105,6 +105,18 @@
   faraday
   angstrom))
 
+(executable
+ (name fuzz_ws_conn)
+ (modules fuzz_ws_conn)
+ (libraries
+  fuzz_main
+  unix
+  navette-httpc
+  navette-httpd
+  navette-ws
+  fuzz_vrun
+  httpc_test_support))
+
 ; httpc's proxy code, which does no I/O.
 
 (executable
@@ -216,6 +228,9 @@
  (alias runtest)
  (package navette-ws)
  (deps
-  (source_tree corpus/ws))
+  (source_tree corpus/ws)
+  (source_tree corpus/ws_conn))
  (action
-  (run %{exe:fuzz_ws.exe} corpus/ws)))
+  (progn
+   (run %{exe:fuzz_ws.exe} corpus/ws)
+   (run %{exe:fuzz_ws_conn.exe} corpus/ws_conn))))

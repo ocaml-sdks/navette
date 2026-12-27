@@ -81,6 +81,12 @@ code, for ocaml-tls and x509, and for the client as a whole:
   output must be the same, and end the same way, whether the input comes
   at once, in two pieces or one byte at a time, and whatever the size of
   the output buffer.
+- `fuzz_ws_conn`: `navette-ws`'s connections, client and server, over
+  `Vrun`. After the opening handshake, the peer sends the input's bytes, at
+  once, in two pieces or one at a time, and the program sends each message
+  back. A model written from RFC 6455 says what must come out: the
+  messages, how the connection ends, and each frame that the peer gets.
+  No connection or timer may be left.
 - `fuzz_proxy`: httpc's proxy code (`lib/proxy.ml`), chosen by the
   input's first byte. The reader of the proxy's answer to CONNECT decides
   the same whether the answer comes at once, in two pieces or one byte at
