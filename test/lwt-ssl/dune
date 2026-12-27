@@ -59,3 +59,30 @@
     test_httpd_lwt_ssl.output
     (run %{exe:test_httpd_lwt_ssl.exe}))
    (diff test_httpd_lwt_ssl.expected test_httpd_lwt_ssl.output))))
+
+(executable
+ (name test_leaks_lwt_ssl)
+ (modules test_leaks_lwt_ssl)
+ (libraries
+  navette-httpc
+  navette-httpd
+  navette-lwt-ssl.httpc
+  navette-lwt-ssl.httpd
+  httpc_test_support
+  leaks
+  tls
+  x509
+  ptime.clock.os
+  lwt
+  lwt.unix
+  unix))
+
+(rule
+ (alias runtest)
+ (package navette-lwt-ssl)
+ (action
+  (progn
+   (with-stdout-to
+    test_leaks_lwt_ssl.output
+    (run %{exe:test_leaks_lwt_ssl.exe}))
+   (diff test_leaks_lwt_ssl.expected test_leaks_lwt_ssl.output))))

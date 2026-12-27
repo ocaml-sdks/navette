@@ -157,3 +157,30 @@
     test_tasks.output
     (run %{exe:test_tasks.exe}))
    (diff test_tasks.expected test_tasks.output))))
+
+(executable
+ (name test_leaks_eio)
+ (modules test_leaks_eio)
+ (libraries
+  navette-httpc
+  navette-httpd
+  navette-eio.httpc
+  navette-eio.httpd
+  httpc_test_support
+  leaks
+  tls
+  x509
+  ptime.clock.os
+  eio
+  eio_main
+  unix))
+
+(rule
+ (alias runtest)
+ (package navette-eio)
+ (action
+  (progn
+   (with-stdout-to
+    test_leaks_eio.output
+    (run %{exe:test_leaks_eio.exe}))
+   (diff test_leaks_eio.expected test_leaks_eio.output))))

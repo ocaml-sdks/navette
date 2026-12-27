@@ -1,0 +1,6 @@
+; What the tests of each driver share to look for leaks.
+
+(library
+ (name leaks)
+ (modules leaks)
+ (libraries navette-httpc navette-httpd unix))

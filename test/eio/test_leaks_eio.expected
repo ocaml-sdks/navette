@@ -1,0 +1,68 @@
+== HTTP/1.1
+whole: 200, 200000 bytes
+aborted: aborted
+left: left
+too slow: no response
+cancelled: yes
+cancelled in the body: yes
+midway: 200, a body cut
+a handler that fails: 500, 0 bytes
+upload: 200, 6 bytes
+upload that fails: no response
+upload not read: 200, 16 bytes
+nobody: no response
+the other scheme: no response
+no descriptor left
+no thread left
+nothing kept in memory
+== HTTP/2 in clear
+whole: 200, 200000 bytes
+aborted: aborted
+left: left
+too slow: no response
+cancelled: yes
+cancelled in the body: yes
+midway: 200, a body cut
+a handler that fails: 500, 0 bytes
+upload: 200, 6 bytes
+upload that fails: no response
+upload not read: 200, 16 bytes
+nobody: no response
+the other scheme: no response
+no descriptor left
+no thread left
+nothing kept in memory
+== https, HTTP/1.1
+whole: 200, 200000 bytes
+aborted: aborted
+left: left
+too slow: no response
+cancelled: yes
+cancelled in the body: yes
+midway: 200, a body cut
+a handler that fails: 500, 0 bytes
+upload: 200, 6 bytes
+upload that fails: no response
+upload not read: 200, 16 bytes
+nobody: no response
+the other scheme: no response
+no descriptor left
+no thread left
+nothing kept in memory
+== https, HTTP/2
+whole: 200, 200000 bytes
+aborted: aborted
+left: left
+too slow: no response
+cancelled: yes
+cancelled in the body: yes
+midway: 200, a body cut
+a handler that fails: 500, 0 bytes
+upload: 200, 6 bytes
+upload that fails: no response
+upload not read: 200, 16 bytes
+nobody: no response
+the other scheme: no response
+no descriptor left
+no thread left
+nothing kept in memory

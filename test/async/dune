@@ -127,3 +127,31 @@
     test_ws_async.output
     (run %{exe:test_ws_async.exe}))
    (diff test_ws_async.expected test_ws_async.output))))
+
+(executable
+ (name test_leaks_async)
+ (modules test_leaks_async)
+ (libraries
+  navette-httpc
+  navette-httpd
+  navette-async.httpc
+  navette-async.httpd
+  httpc_test_support
+  leaks
+  tls
+  x509
+  ptime.clock.os
+  async_kernel
+  async_unix
+  core
+  unix))
+
+(rule
+ (alias runtest)
+ (package navette-async)
+ (action
+  (progn
+   (with-stdout-to
+    test_leaks_async.output
+    (run %{exe:test_leaks_async.exe}))
+   (diff test_leaks_async.expected test_leaks_async.output))))
