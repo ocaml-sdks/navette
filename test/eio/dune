@@ -184,3 +184,32 @@
     test_leaks_eio.output
     (run %{exe:test_leaks_eio.exe}))
    (diff test_leaks_eio.expected test_leaks_eio.output))))
+
+(executable
+ (name test_scenarios_eio)
+ (modules test_scenarios_eio)
+ (libraries
+  navette-httpc
+  navette-httpd
+  navette-eio.httpc
+  navette-eio.httpd
+  httpc_test_support
+  scenarios
+  tls
+  ptime.clock.os
+  x509
+  eio
+  eio_main
+  unix))
+
+(rule
+ (alias runtest)
+ (package navette-eio)
+ (action
+  (progn
+   (with-stdout-to
+    test_scenarios_eio.output
+    (run %{exe:test_scenarios_eio.exe}))
+   (diff
+    %{project_root}/test/scenarios/scenarios.expected
+    test_scenarios_eio.output))))

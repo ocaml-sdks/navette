@@ -1,0 +1,6 @@
+; What each driver must do the same over real sockets.
+
+(library
+ (name scenarios)
+ (modules scenarios)
+ (libraries navette-httpc navette-httpd navette-kit threads.posix unix))

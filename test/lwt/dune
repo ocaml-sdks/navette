@@ -143,3 +143,32 @@
     test_leaks_lwt.output
     (run %{exe:test_leaks_lwt.exe}))
    (diff test_leaks_lwt.expected test_leaks_lwt.output))))
+
+(executable
+ (name test_scenarios_lwt)
+ (modules test_scenarios_lwt)
+ (libraries
+  navette-httpc
+  navette-httpd
+  navette-lwt.httpc
+  navette-lwt.httpd
+  httpc_test_support
+  scenarios
+  tls
+  ptime.clock.os
+  x509
+  lwt
+  lwt.unix
+  unix))
+
+(rule
+ (alias runtest)
+ (package navette-lwt)
+ (action
+  (progn
+   (with-stdout-to
+    test_scenarios_lwt.output
+    (run %{exe:test_scenarios_lwt.exe}))
+   (diff
+    %{project_root}/test/scenarios/scenarios.expected
+    test_scenarios_lwt.output))))

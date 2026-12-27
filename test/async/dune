@@ -155,3 +155,34 @@
     test_leaks_async.output
     (run %{exe:test_leaks_async.exe}))
    (diff test_leaks_async.expected test_leaks_async.output))))
+
+(executable
+ (name test_scenarios_async)
+ (modules test_scenarios_async)
+ (libraries
+  navette-httpc
+  navette-httpd
+  navette-async.httpc
+  navette-async.httpd
+  httpc_test_support
+  scenarios
+  tls
+  ptime.clock.os
+  x509
+  async_kernel
+  async_unix
+  core
+  core_kernel
+  unix))
+
+(rule
+ (alias runtest)
+ (package navette-async)
+ (action
+  (progn
+   (with-stdout-to
+    test_scenarios_async.output
+    (run %{exe:test_scenarios_async.exe}))
+   (diff
+    %{project_root}/test/scenarios/scenarios.expected
+    test_scenarios_async.output))))

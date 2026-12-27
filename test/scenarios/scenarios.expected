@@ -1,0 +1,56 @@
+== the client: an upload to a peer that reads slowly
+upload: 200, "hello"
+the peer: all of it
+== the client: a response a byte at a time
+response: 200, "hello"
+== the client: a body until the end of the connection
+response: 200, all of it
+== the client: the peer ends its side, then the client asks again
+first: 200, "hello"
+second: 200, "hello"
+the peer: the client left, the client left
+== the client: a reset before the response
+response: failure
+== the client: a reset in the body
+response: 200, then a failure
+== the client: an end in the body
+response: 200, then a failure
+== the client: a peer that never answers
+response: timeout
+the peer: the client left
+== the client: a peer that stops in the body
+response: 200, then a timeout
+the peer: the client left
+== the client: a request that is cancelled
+cancelled: true
+the peer: the client left
+== the server: a peer that reads slowly
+the peer: 200, all of it
+== the server: a peer that ends its side after the request
+the peer: 200, all of it
+== the server: a request a byte at a time
+the peer: 200, "hello"
+== the server: two requests at once
+the peer: first hello; 200, "hello"
+== the server: a peer that resets in the response
+released: 1
+== the server: a peer that takes no more of the response
+released: 1
+== the server: a peer that stops in the head
+the peer: closed
+== the server: a peer that stops in the body
+the handler: timeout
+== the server: a peer that resets in the body
+the handler: failure
+== the server: HTTP/1.1, a slow network
+download: 200, all of it
+upload: 200, "read"
+the handler: all of it
+== the server: HTTP/1.1, a connection cut in the response
+download: 200, then a failure
+== the server: HTTP/2, a slow network
+download: 200, all of it
+upload: 200, "read"
+the handler: all of it
+== the server: HTTP/2, a connection cut in the response
+download: 200, then a failure
