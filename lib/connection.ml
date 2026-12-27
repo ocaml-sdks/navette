@@ -576,6 +576,8 @@ let end_reading t =
                 if r.responded then `Failed "the connection closed"
                 else `Closed_before_response))
       (in_order t);
+    (* For TLS's closing message: see [holds_close_notify]. *)
+    wake_writer t;
     t.on_change ())
 
 (* The codecs *)
@@ -1464,6 +1466,19 @@ let strings_of_iovecs iovecs =
     (fun { H.IOVec.buffer; off; len } -> Bigstringaf.substring buffer ~off ~len)
     iovecs
 
+(* The codec has nothing more to write as soon as a response says
+   [Connection: close], over HTTP/1.1, but the rest of that response is still
+   to come. A
+   server that receives TLS's closing message may close at once, and before
+   TLS 1.3 it must, with what it had not written (RFC 5246 §7.2.1): the
+   message waits for the end of the reading, which wakes the writer. *)
+let holds_close_notify t =
+  (t.tls <> No_tls || t.proxy_tls <> None)
+  && (match t.proto with P1 _ -> t.pass = None | Pending | P2 _ -> false)
+  && not
+       (t.reading_ended || t.eof || t.shut || t.failure <> None
+      || t.write_failure <> None)
+
 let next_write_inner t =
   if not (Queue.is_empty t.out) then take_out t 0
   else
@@ -1518,6 +1533,7 @@ let next_write_inner t =
         | `Yield ->
             wait_codec t c;
             `Yield
+        | `Close when holds_close_notify t -> `Yield
         | `Close ->
             if t.write_failure = None then close_tls t;
             if Queue.is_empty t.out then `Close else take_out t 0)

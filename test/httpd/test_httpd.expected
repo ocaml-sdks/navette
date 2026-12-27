@@ -1155,3 +1155,11 @@ through an https:// proxy, HTTP/2: traced: false, secrets: false
   200, the body: true
   200, the body: true
 an http URL, through an https:// proxy, HTTP/1.1: traced: false, secrets: false
+== TLS 1.2, Connection: close, then the body
+200 one, two, three
+the client ended its side before the end: false
+client connections: 0, server connections: 0
+== TLS 1.3, Connection: close, then the body
+200 one, two, three
+the client ended its side before the end: false
+client connections: 0, server connections: 0

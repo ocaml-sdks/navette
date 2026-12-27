@@ -8,7 +8,8 @@
   test_httpd_conformance
   test_httpd_h2_conformance
   test_httpd_limits
-  test_httpd_random)
+  test_httpd_random
+  test_pair_random)
  (modules
   vrun
   frames
@@ -16,7 +17,8 @@
   test_httpd_conformance
   test_httpd_h2_conformance
   test_httpd_limits
-  test_httpd_random)
+  test_httpd_random
+  test_pair_random)
  (flags
   (:standard -open Navette_wire))
  (libraries
@@ -59,4 +61,8 @@
    (with-stdout-to
     test_httpd_random.output
     (run %{exe:test_httpd_random.exe}))
-   (diff test_httpd_random.expected test_httpd_random.output))))
+   (diff test_httpd_random.expected test_httpd_random.output)
+   (with-stdout-to
+    test_pair_random.output
+    (run %{exe:test_pair_random.exe}))
+   (diff test_pair_random.expected test_pair_random.output))))

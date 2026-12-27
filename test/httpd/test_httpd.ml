@@ -5791,3 +5791,43 @@ let () =
     ~proxy ~tracing:false `Http1;
   Logs.set_level None;
   Logs.set_reporter Logs.nop_reporter
+
+(* A response says that its connection closes, and its body comes later: the
+   client must not end TLS meanwhile, as a server of TLS 1.2 may then drop what
+   it has not written. *)
+let () =
+  List.iter
+    (fun (name, version) ->
+      let tls =
+        Result.get_ok
+          (Tls.Config.server ~version
+             ~certificates:(`Single ([ Certs.cert ], Certs.key))
+             ())
+      in
+      let ended = ref false in
+      test
+        (Printf.sprintf "%s, Connection: close, then the body" name)
+        ~tls:(C.Ocaml_tls authenticator) ~protocols:[ `Http1 ] ~server_tls:tls
+        (fun req ->
+          ignore (S.watch_client req (fun _ -> ended := true) : unit -> unit);
+          let pieces = ref [ "one, "; "two, "; "three" ] in
+          return
+            (S.response
+               ~headers:[ ("Connection", "close") ]
+               200
+               (S.stream (fun () ->
+                    let* () =
+                      Vrun.wait (fun k ->
+                          Vrun.after 0.1 k;
+                          ignore)
+                    in
+                    match !pieces with
+                    | [] -> return None
+                    | x :: rest ->
+                        pieces := rest;
+                        return (Some x)))))
+        (fun client _ ->
+          let* () = fetch client (request "https://127.0.0.1/") in
+          print "the client ended its side before the end: %b" !ended;
+          return ()))
+    [ ("TLS 1.2", (`TLS_1_2, `TLS_1_2)); ("TLS 1.3", (`TLS_1_3, `TLS_1_3)) ]

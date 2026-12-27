@@ -361,6 +361,10 @@ let fault s =
 
 let write_error = Failure "write: broken pipe"
 
+(* Whether a write that waits has put some of its bytes in its pipe since the
+   last look: a read may then go on. *)
+let moved = ref false
+
 (* Writes to a pipe wait while it holds [pipe_capacity] bytes. *)
 let write_pipe s (outbox : pipe) strings =
   let rest = ref (String.concat "" strings) in
@@ -376,6 +380,7 @@ let write_pipe s (outbox : pipe) strings =
       let n = min room (String.length !rest) in
       Buffer.add_string outbox.data (String.sub !rest 0 n);
       rest := String.sub !rest n (String.length !rest - n);
+      if n > 0 then moved := true;
       if !rest = "" then (
         k (Ok ());
         true)
@@ -475,9 +480,11 @@ and close_server s =
       (fun (_, _, k) -> k (Error (Failure "write on a closed socket")))
       (take_stalled s))
 
-let check_blocked () =
+let rec check_blocked () =
+  moved := false;
   let still = List.filter (fun (_, attempt) -> not (attempt ())) !blocked in
-  blocked := still
+  blocked := still;
+  if !moved then check_blocked ()
 
 (* Runs [main] to its end: ready tasks first, then the earliest timer.
    Fails after too many steps or too much virtual time. *)
