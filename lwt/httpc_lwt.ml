@@ -308,9 +308,13 @@ module Make_runner (T : TLS) = struct
                           waiters = [];
                         },
                         chosen )))
-            (fun e ->
-              if not s.closed then s.closed <- true;
-              Lwt.fail e))
+            (function
+              | Lwt.Canceled when Sys.win32 && s.closed ->
+                  (* By [close]: a failure, as for a read. *)
+                  Lwt.fail (Failure "the connection closed")
+              | e ->
+                  s.closed <- true;
+                  Lwt.fail e))
 
   let read s buf ~off ~len =
     if s.closed then Lwt.return 0
