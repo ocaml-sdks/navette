@@ -1,0 +1,44 @@
+; The Eio drivers with a simulated clock. They read the time with Mtime_clock:
+; compiled again here, they find mtime_clock.ml instead.
+
+(copy_files# %{project_root}/eio/httpc_eio.{ml,mli})
+
+(copy_files# %{project_root}/eio/httpd_eio.{ml,mli})
+
+(executable
+ (name test_eio_random)
+ (modules test_eio_random mtime_clock httpc_eio httpd_eio)
+ (libraries
+  navette-httpc
+  navette-httpd
+  navette-wire
+  navette-eio.tasks
+  httpc_test_support
+  bigstringaf
+  ca-certs
+  cstruct
+  eio
+  eio.mock
+  eio.unix
+  fmt
+  ipaddr
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  mtime
+  ptime.clock.os
+  threads.posix
+  tls
+  unix
+  x509))
+
+(rule
+ (alias runtest)
+ (package navette-eio)
+ (action
+  (progn
+   ; Eio's simulated clock says on stderr when it moves.
+   (ignore-stderr
+    (with-stdout-to
+     test_eio_random.output
+     (run %{exe:test_eio_random.exe})))
+   (diff test_eio_random.expected test_eio_random.output))))
