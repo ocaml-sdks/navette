@@ -118,7 +118,8 @@ module Certs = struct
       sign ~extensions:ca_ext ca_key (dn "Interop CA") ~issuer_key:ca_key
         ~issuer:(dn "Interop CA")
     in
-    let leaf_key = X509.Private_key.generate `ED25519 in
+    (* h2spec's release does not know Ed25519. *)
+    let leaf_key = X509.Private_key.generate `P256 in
     let leaf_ext =
       X509.Extension.(
         singleton Subject_alt_name
@@ -523,8 +524,33 @@ let () =
   let srv_ssl = Httpd_eio_ssl.create ~sw ~clock ~context:ctx handler in
   Eio.Fiber.fork ~sw (fun () -> Httpd_eio_ssl.listen srv_ssl sock_ssl);
 
+  (* 4. For h2spec: HTTP/2 alone, or an invalid preface gets an answer in
+     HTTP/1.1. h2spec sends a request, then a frame that is an error on its
+     stream: the handler reads the body and waits, or the response could come
+     first, and the stream would be over. *)
+  let h2spec_handler (req : Httpd_eio_ssl.request) =
+    let body = Httpd_eio_ssl.Body.to_string req.body in
+    Eio.Time.sleep clock 0.05;
+    Httpd_eio_ssl.response
+      (if Result.is_ok body then 200 else 400)
+      (String "hello h2spec")
+  in
+  let config = { Httpd.Server.default_config with protocols = [ `Http2 ] } in
+  let sock_h2spec, port_h2spec = listen_ephemeral ~sw net in
+  let srv_h2spec = Httpd_eio_ssl.create ~sw ~clock ~config h2spec_handler in
+  Eio.Fiber.fork ~sw (fun () -> Httpd_eio_ssl.listen srv_h2spec sock_h2spec);
+  let sock_h2spec_tls, port_h2spec_tls = listen_ephemeral ~sw net in
+  let srv_h2spec_tls =
+    Httpd_eio_ssl.create ~sw ~clock ~config ~tls:Certs.ocaml_tls_server
+      h2spec_handler
+  in
+  Eio.Fiber.fork ~sw (fun () ->
+      Httpd_eio_ssl.listen srv_h2spec_tls sock_h2spec_tls);
+
   Fun.protect
     ~finally:(fun () ->
+      Httpd_eio_ssl.close srv_h2spec;
+      Httpd_eio_ssl.close srv_h2spec_tls;
       Httpd_eio_ssl.close srv_clear;
       Httpd_eio_ssl.close srv_tls;
       Httpd_eio_ssl.close srv_ssl)
@@ -554,12 +580,20 @@ let () =
         ~expect_ver:"1.1" ~is_h2:false;
       if command_exists "openssl" then
         check_tls_resumption ~label:"TLS (OpenSSL)" ~port:port_ssl;
-      if command_exists "h2spec" then (
-        Printf.printf "\n== h2spec (cleartext h2c, port %d) ==\n%!" port_clear;
-        let c, out, err =
-          run_cmd "h2spec" [ "-h"; "127.0.0.1"; "-p"; string_of_int port_clear ]
-        in
-        check "h2spec" (c = 0) (Printf.sprintf "rc=%d\n%s\n%s" c out err))
+      if command_exists "h2spec" then
+        List.iter
+          (fun (name, port, args) ->
+            Printf.printf "\n== h2spec, %s (port %d) ==\n%!" name port;
+            let c, out, err =
+              run_cmd "h2spec"
+                ([ "-h"; "127.0.0.1"; "-p"; string_of_int port ] @ args)
+            in
+            check ("h2spec, " ^ name) (c = 0)
+              (Printf.sprintf "rc=%d\n%s\n%s" c out err))
+          [
+            ("cleartext", port_h2spec, []);
+            ("TLS", port_h2spec_tls, [ "-t"; "-k" ]);
+          ]
       else Printf.printf "\n(skipped h2spec: not installed)\n%!");
 
   Printf.printf "\nSummary: %d passed, %d failed\n%!" !passed !failures;

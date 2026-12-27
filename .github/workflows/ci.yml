@@ -44,6 +44,17 @@ jobs:
           opam install --deps-only --with-test ./navette-kit.opam ./navette-wire.opam ./navette-httpc.opam ./navette-httpd.opam ./navette-httpc-session.opam ./navette-httpd-router.opam ./navette-zstd.opam ./navette-ws.opam ./navette-eio.opam ./navette-eio-ssl.opam ./navette-lwt.opam ./navette-lwt-ssl.opam ./navette-async.opam
           opam exec -- dune build @install
           opam exec -- dune runtest
+      # httpd against curl, OpenSSL's client and h2spec, whose release goes
+      # first in PATH.
+      - if: matrix.ocaml != '4.14'
+        run: |
+          f=h2spec_linux_amd64.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/summerwind/h2spec/releases/download/v2.6.0/$f"
+          echo "157ee0de702e01ad40e752dbf074b366027e550c8e7504f9450da2809e279318  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/h2spec"
+          tar xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/h2spec"
+          export PATH="$RUNNER_TEMP/h2spec:$PATH"
+          opam exec -- dune exec checks/interop/interop.exe
       # Verify navette-kit works under 32-bit int / js_of_ocaml.
       - if: matrix.ocaml != '4.14'
         run: |
