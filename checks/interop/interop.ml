@@ -222,6 +222,11 @@ let make_handler () =
   in
   Httpd_eio_ssl.compress base
 
+let curl_version =
+  lazy
+    (let _, out, _ = run_cmd "curl" [ "--version" ] in
+     Scanf.sscanf out "curl %d.%d" (fun major minor -> (major, minor)))
+
 let run_curl_suite ~label ~scheme ~port ~extra_args ~expect_ver ~is_h2 =
   Printf.printf "\n== %s (port %d) ==\n%!" label port;
   let url path = Printf.sprintf "%s://127.0.0.1:%d%s" scheme port path in
@@ -330,11 +335,18 @@ let run_curl_suite ~label ~scheme ~port ~extra_args ~expect_ver ~is_h2 =
   let c, out, err = curl [ "-D"; hdr_file; url "/trailers" ] in
   let hdrs = In_channel.with_open_bin hdr_file In_channel.input_all in
   Sys.remove hdr_file;
+  (* Over HTTP/2, curl 8.5.0, that of Ubuntu 24.04, drops the trailers of a
+     response with a length, whatever the server. *)
+  let no_trailers = is_h2 && Lazy.force curl_version < (8, 6) in
+  if no_trailers then
+    Printf.printf "  [SKIP] %s: the trailers of /trailers: curl is too old\n%!"
+      label;
   check
     (label ^ ": GET /trailers (String + trailers)")
     (c = 0 && out = "body-with-trailers"
-    && has_ci_substring ~sub:"grpc-status: 0" hdrs
-    && has_ci_substring ~sub:"x-digest: sha256=ok" hdrs)
+    && (no_trailers
+       || has_ci_substring ~sub:"grpc-status: 0" hdrs
+          && has_ci_substring ~sub:"x-digest: sha256=ok" hdrs))
     (Printf.sprintf "rc=%d out=%S hdrs=%S err=%S" c out hdrs err);
 
   let hdr_file = Filename.temp_file "interop_hdr" ".txt" in
