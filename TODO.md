@@ -23,9 +23,8 @@ the others are only worth doing if someone asks.
   again. To avoid it, eio-ssl and lwt_ssl would need a read that does not
   raise an exception in this case.
 
-## At the release
+## After the release
 
-- Add its date to `CHANGES.md`.
 - Check the links from the documentation to ocaml.org: these pages exist
   only once the packages are published.
 

@@ -1,6 +1,4 @@
-# Changes
-
-## 0.1.0
+## 0.1.0 (2026-12-27)
 
 The first version. It contains a client, a server, and packages that
 extend them. The interfaces may change in the versions before 1.0: the

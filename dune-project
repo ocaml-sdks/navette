@@ -48,7 +48,7 @@
  (name navette-httpc)
  (synopsis "An HTTP client for HTTP/1.1 and HTTP/2, which reuses its connections")
  (description
-  "The client itself, without I/O. To use it, install the package for your concurrency library: navette-eio, navette-lwt or navette-async, which use ocaml-tls, or navette-eio-ssl or navette-lwt-ssl, which use OpenSSL.")
+  "The client itself, without I/O. To use it, install the package for your concurrency library: navette-eio, navette-lwt or navette-async, which use ocaml-tls, or navette-lwt-ssl, which uses OpenSSL.")
  (depends
   (ocaml
    (>= 4.14))
@@ -95,7 +95,7 @@
  (name navette-httpd)
  (synopsis "An HTTP server for HTTP/1.1 and HTTP/2")
  (description
-  "The server itself, without I/O. To use it, install the package for your concurrency library: navette-eio, navette-lwt or navette-async, which use ocaml-tls, or navette-eio-ssl or navette-lwt-ssl, which use OpenSSL.")
+  "The server itself, without I/O. To use it, install the package for your concurrency library: navette-eio, navette-lwt or navette-async, which use ocaml-tls, or navette-lwt-ssl, which uses OpenSSL.")
  (depends
   (ocaml
    (>= 4.14))
