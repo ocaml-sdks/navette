@@ -184,6 +184,11 @@ AFL_SKIP_CPUFREQ=1 afl-fuzz -i fuzz/corpus/h2 -o out -m none -t 2000 \
 A crash's input replays with `_build/default/fuzz/fuzz_h2.exe FILE`,
 which prints the traces that differ. AFL puts the inputs that take too long
 in `hangs`, apart from the crashes: look at them too, one that never ends can
-stop a whole server. The Fuzz workflow runs each harness for an hour every
-day, and can be started by hand for as long as asked. It fails if AFL finds a
-crash, or an input that still takes more than 30 seconds when replayed.
+stop a whole server.
+
+The Fuzz workflow runs each harness for an hour every day, and can be started
+by hand for as long as asked. It fails if AFL finds a crash, or an input that
+still takes more than 30 seconds when replayed. Each run goes on from the
+inputs that the one before found, which it replays first. `afl.sh` does all
+this, and works here too: `fuzz/afl.sh h2 600 kept` runs AFL for ten minutes,
+and keeps the inputs in the directory `kept`.
