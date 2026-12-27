@@ -6,7 +6,8 @@ open Httpc_test_support
    for a while, or fail while its reads go on. Requests have short or long
    bodies, or streams, some of which fail; long responses come in pieces,
    and are read in several ways, by slices kept for a while among others.
-   A few requests switch protocols. Each run checks what must always hold:
+   A few requests switch protocols. Some runs go through a proxy, decompress
+   the responses, or have two hosts. Each run checks what must always hold:
 
    - every request ends, by its deadline if it has one;
    - a response is the one to its own request, whole or cut short with an
@@ -23,9 +24,19 @@ open Httpc_test_support
    - a request opens at most two connections, and the queue a few more;
    - an HTTP/1.1 connection closes a second before the server's own timeout
      ([Keep-Alive: timeout=N]);
+   - no request goes on a connection past its lifetime, nor a POST on an
+     HTTP/1.1 connection not used for [non_idempotent_reuse] seconds;
    - a connection that switched protocols gives all that the server sent;
+   - each decoder is closed;
    - once everything is idle, every connection is closed, and no timer is
      left.
+
+   One seed in four is quiet: its servers do nothing that harms a request.
+   They answer, close when they said that they would, or send a GOAWAY: it
+   lets the requests in progress go on, or once in a run, it refuses them, and
+   the client must send them again. Then a request made before [close],
+   and that has no reason of its own to fail (a cancellation, a short timeout,
+   a stream that fails), must succeed, and be processed once.
 
    [test_random.exe SEED] runs one seed and prints what happens;
    [test_random.exe FIRST LAST] runs those seeds. *)
@@ -76,11 +87,15 @@ let chance rng n = Random.State.int rng n = 0
 
 type server_conn = {
   n : int;
+  mutable host : string; (* "" until a proxy knows it *)
   opened_at : float;
   mutable gone_away : bool; (* HTTP/2: GOAWAY sent, with last = 0 *)
+  mutable leaving : bool; (* HTTP/2: GOAWAY sent, that harms no request *)
   mutable pending : int list; (* HTTP/2: requests not answered yet *)
   mutable faulty : bool; (* its writes waited or failed *)
   mutable requests : int; (* come so far *)
+  mutable used_at : float;
+      (* when the client's last request on it ended, or [infinity] *)
   mutable keep_alive : int option; (* HTTP/1.1: the last timeout=N sent *)
 }
 
@@ -89,7 +104,9 @@ type server_conn = {
 let conn_of : (int, Server.t * server_conn * int) Hashtbl.t = Hashtbl.create 16
 
 let socket_of server =
-  List.find_opt (fun s -> s.Vrun.server == server) !Vrun.sockets
+  List.find_opt
+    (fun s -> s.Vrun.server == server || Server.innermost s.server == server)
+    !Vrun.sockets
 
 let broken server =
   match socket_of server with
@@ -99,6 +116,9 @@ let broken server =
 let is_prefix p s =
   String.length p <= String.length s && String.sub s 0 (String.length p) = p
 
+(* When each request started, by its number. *)
+let started : (int, float) Hashtbl.t = Hashtbl.create 16
+
 (* What a seed is about: anything, or one of two situations that take several
    events in a row, which seldom come by chance alone. [`Shared]: one HTTP/2
    connection, whose servers answer, with long bodies whose slices are held
@@ -107,28 +127,61 @@ let is_prefix p s =
    next requests wait behind them. *)
 let focus : [ `Any | `Shared | `Behind ] ref = ref `Any
 
+(* Whether the servers do nothing that harms a request; and whether they make
+   the writes wait, rather than close idle connections or send GOAWAYs: with
+   both, a request may go to a server that has left. *)
+let quiet = ref false
+let quiet_stalls = ref false
+
+(* When the client was closed. *)
+let closed_at = ref infinity
+
+(* The requests that have no reason to fail, in a quiet run, and those of them
+   that have succeeded. *)
+let sound : (int, bool) Hashtbl.t = Hashtbl.create 16
+
+let must_succeed id =
+  Hashtbl.mem sound id
+  && Option.value (Hashtbl.find_opt started id) ~default:infinity < !closed_at
+
+(* The requests that a quiet run's GOAWAY refused, once it has. *)
+let refused : int list option ref = ref None
+
+(* The requests that have ended, for the client. *)
+let ended : (int, unit) Hashtbl.t = Hashtbl.create 16
+
+(* Those whose body is a stream, which cannot be sent again. *)
+let streams : (int, unit) Hashtbl.t = Hashtbl.create 16
+
+(* Of the configuration. *)
+let max_lifetime = ref infinity
+let non_idempotent_reuse = ref infinity
+
 (* Whether the HTTP/2 servers take one request at a time. *)
 let one_stream = ref false
 
-(* When each request started, by its number; and when the PINGs went,
-   whether after a request's end, and when bytes last came on their
-   connection. *)
-let started : (int, float) Hashtbl.t = Hashtbl.create 16
-let pings : (float * bool * (unit -> float)) list ref = ref []
+(* When the PINGs went, why, and when bytes last came on their connection. *)
+let pings : (float * [ `Check | `Idle | `Busy ] * (unit -> float)) list ref =
+  ref []
+
 let ping_timeout = ref 0.
 
 (* A connection that takes one request gets a PING once that request ends, or
    when idle: no request fails for want of its answer, but those that came
    less than a second after the one that ended went, and those that came once
-   the server had sent bytes after the PING, which show that it is there. *)
+   the server had sent bytes after the PING, which show that it is there. A
+   busy connection gets one too, for the request in progress. *)
 let check_ping id (e : C.error) =
   let allowed () =
     let start = Option.value (Hashtbl.find_opt started id) ~default:0. in
     List.exists
-      (fun (at, check, last_read) ->
-        check
-        && Float.abs (at +. !ping_timeout -. Vrun.now ()) < 0.001
-        && (start < at +. 1.001 || last_read () > at))
+      (fun (at, why, last_read) ->
+        Float.abs (at +. !ping_timeout -. Vrun.now ()) < 0.001
+        &&
+        match why with
+        | `Check -> start < at +. 1.001 || last_read () > at
+        | `Busy -> start < at
+        | `Idle -> false)
       !pings
   in
   match e.reason with
@@ -151,6 +204,82 @@ let body_of id =
   match Hashtbl.find_opt response_size id with
   | Some n -> bytes ~id n
   | None -> Printf.sprintf "id %d" id
+
+(* {2 Compression} *)
+
+(* gzip, by decompress's encoder. *)
+let gzip s =
+  let i = De.bigstring_create De.io_buffer_size
+  and o = De.bigstring_create De.io_buffer_size in
+  let w = De.Lz77.make_window ~bits:15 and q = De.Queue.create 4096 in
+  let pos = ref 0 and out = Buffer.create 256 in
+  let refill buf =
+    let n = min (String.length s - !pos) (Bigstringaf.length buf) in
+    Bigstringaf.blit_from_string s ~src_off:!pos buf ~dst_off:0 ~len:n;
+    pos := !pos + n;
+    n
+  in
+  let flush buf n =
+    Buffer.add_string out (Bigstringaf.substring buf ~off:0 ~len:n)
+  in
+  let cfg = Gz.Higher.configuration Gz.Unix (fun () -> 0l) in
+  Gz.Higher.compress ~level:4 ~w ~q ~refill ~flush () cfg i o;
+  Buffer.contents out
+
+(* A format of our own, "flip", which changes a bit of each byte, for
+   [config.decoders]. *)
+let flip = String.map (fun c -> Char.chr (Char.code c lxor 1))
+let decoders_open = ref 0
+
+let flip_decoder : C.decoder =
+  {
+    encoding = "flip";
+    create =
+      (fun () ->
+        incr decoders_open;
+        let closed = ref false and input = ref None and finished = ref false in
+        {
+          next =
+            (fun () ->
+              if !closed then violation "a decoder used once closed";
+              match !input with
+              | Some s ->
+                  input := None;
+                  `Output
+                    ( Bigstringaf.of_string s ~off:0 ~len:(String.length s),
+                      0,
+                      String.length s )
+              | None -> if !finished then `End else `Await);
+          input =
+            (fun b ~off ~len ->
+              if len > 0 then
+                input := Some (flip (Bigstringaf.substring b ~off ~len)));
+          finish = (fun () -> finished := true);
+          close =
+            (fun () ->
+              if not !closed then (
+                closed := true;
+                decr decoders_open));
+        });
+  }
+
+(* The body as the server sends it, and its header, for a request that accepts
+   [accept]. *)
+let encoded id accept =
+  let body = body_of id in
+  let accepts name =
+    match accept with
+    | None -> false
+    | Some a ->
+        List.exists
+          (fun c -> is_prefix name (String.trim c))
+          (String.split_on_char ',' a)
+  in
+  if accepts "flip" && id mod 3 = 0 then
+    (flip body, [ ("content-encoding", "flip") ])
+  else if accepts "gzip" && id mod 3 = 1 then
+    (gzip body, [ ("content-encoding", "gzip") ])
+  else (body, [])
 
 (* The bodies of the requests, by number. *)
 let request_body : (int, string) Hashtbl.t = Hashtbl.create 16
@@ -175,8 +304,7 @@ let read_request id schedule_read k =
   read ()
 
 (* A response's body: at once, or in pieces with pauses in between. *)
-let write_pieces rng id ~write ~close =
-  let body = body_of id in
+let write_pieces rng body ~write ~close =
   let n = String.length body in
   let rec go off =
     let len = min (n - off) (1 + Random.State.int rng 30_000) in
@@ -187,9 +315,28 @@ let write_pieces rng id ~write ~close =
   in
   go 0
 
+(* Whether the client has the whole response of each request of the connection
+   that was answered: a GOAWAY for the others then harms none. *)
+let only_pending conn =
+  Hashtbl.fold
+    (fun id (_, c, _) ok ->
+      ok && (c != conn || List.mem id conn.pending || Hashtbl.mem ended id))
+    conn_of true
+
 let arrived id conn server =
   processed id;
   conn.requests <- conn.requests + 1;
+  (* Not if the request may have waited, written. *)
+  if not conn.faulty then (
+    let now = Vrun.now () in
+    if now > conn.opened_at +. (1.1 *. !max_lifetime) +. eps then
+      violation "request %d: on conn %d, past its lifetime" id conn.n;
+    if
+      Server.protocol (Server.innermost server) = Some `Http1
+      && Hashtbl.mem posts id
+      && now > conn.used_at +. !non_idempotent_reuse +. eps
+    then violation "request %d: a POST on conn %d, idle for long" id conn.n);
+  conn.used_at <- infinity;
   Hashtbl.replace conn_of id (server, conn, conn.requests)
 
 let h1_handler rng conn server reqd =
@@ -198,7 +345,25 @@ let h1_handler rng conn server reqd =
       (Option.get (H.Headers.get (H.Reqd.request reqd).headers "x-id"))
   in
   arrived id conn (Lazy.force server);
+  let nth = conn.requests in
+  let body, encoding =
+    encoded id (H.Headers.get (H.Reqd.request reqd).headers "accept-encoding")
+  in
+  (* In a quiet run, the server closes the connection when it says that it
+     will. *)
+  let sent () =
+    match conn.keep_alive with
+    | Some n when !quiet && not !quiet_stalls ->
+        later (float n) (fun () ->
+            if conn.requests = nth then (
+              trace "conn %d: idle, the server closes" conn.n;
+              (* What it has sent is on its way: closing does not lose it. *)
+              ignore (Server.has_output (Lazy.force server) : bool);
+              Server.close (Lazy.force server)))
+    | _ -> ()
+  in
   let respond ?(headers = []) () =
+    let headers = encoding @ headers in
     let headers =
       if chance rng 3 then (
         let n = 1 + Random.State.int rng 6 in
@@ -206,13 +371,13 @@ let h1_handler rng conn server reqd =
         ("Keep-Alive", Printf.sprintf "timeout=%d" n) :: headers)
       else headers
     in
-    let body = body_of id in
     let response length =
       H.Response.create ~headers:(H.Headers.of_list (length :: headers)) `OK
     in
     let length = ("Content-Length", string_of_int (String.length body)) in
-    if String.length body < 100 then
-      H.Reqd.respond_with_string reqd (response length) body
+    if String.length body < 100 then (
+      H.Reqd.respond_with_string reqd (response length) body;
+      sent ())
     else
       let w =
         H.Reqd.respond_with_streaming reqd
@@ -220,13 +385,16 @@ let h1_handler rng conn server reqd =
              (if Random.State.bool rng then length
               else ("Transfer-Encoding", "chunked")))
       in
-      write_pieces rng id ~write:(H.Body.Writer.write_string w)
-        ~close:(fun () -> H.Body.Writer.close w)
+      write_pieces rng body ~write:(H.Body.Writer.write_string w)
+        ~close:(fun () ->
+          H.Body.Writer.close w;
+          sent ())
   in
   let d = Random.State.float rng 2. in
   let act =
     match
       if !focus <> `Any then `Answer
+      else if !quiet then pick rng [ `Answer; `Answer; `Close_after ]
       else pick rng [ `Answer; `Answer; `Answer; `Close_after; `Close; `Silent ]
     with
     | `Answer ->
@@ -259,12 +427,17 @@ let h2_handler rng conn server reqd =
   else (
     arrived id conn (Lazy.force server);
     conn.pending <- id :: conn.pending;
+    let body, encoding =
+      encoded id
+        (H2.Headers.get (H2.Reqd.request reqd).headers "accept-encoding")
+    in
     let respond () =
       if not conn.gone_away then (
         conn.pending <- List.filter (( <> ) id) conn.pending;
-        let body = body_of id in
         let response headers =
-          H2.Response.create ~headers:(H2.Headers.of_list headers) `OK
+          H2.Response.create
+            ~headers:(H2.Headers.of_list (encoding @ headers))
+            `OK
         in
         let length = ("content-length", string_of_int (String.length body)) in
         if String.length body < 100 then
@@ -274,13 +447,23 @@ let h2_handler rng conn server reqd =
             H2.Reqd.respond_with_streaming reqd
               (response (if Random.State.bool rng then [ length ] else []))
           in
-          write_pieces rng id ~write:(H2.Body.Writer.write_string w)
+          write_pieces rng body ~write:(H2.Body.Writer.write_string w)
             ~close:(fun () -> H2.Body.Writer.close w))
     in
     let d = Random.State.float rng 2. in
     let act =
       match
         if !focus <> `Any then `Answer
+        else if !quiet then
+          pick rng
+            [
+              `Answer;
+              `Answer;
+              `Answer;
+              (if !quiet_stalls then `Answer
+               else if !refused = None && chance rng 2 then `Goaway
+               else `Leave);
+            ]
         else
           pick rng
             [ `Answer; `Answer; `Answer; `Answer; `Goaway; `Close; `Silent ]
@@ -288,18 +471,40 @@ let h2_handler rng conn server reqd =
       | `Answer ->
           trace "conn %d: request %d answered in %.2fs" conn.n id d;
           fun () -> later d respond
+      | `Leave ->
+          trace "conn %d: request %d answered in %.2fs, and GOAWAY" conn.n id d;
+          fun () ->
+            later (d /. 2.) (fun () ->
+                if not (conn.leaving || conn.gone_away) then (
+                  conn.leaving <- true;
+                  trace "conn %d: GOAWAY, for the next requests" conn.n;
+                  Server.inject (Lazy.force server)
+                    (Server.goaway ~last:((2 * conn.requests) - 1) ~code:0)));
+            later d respond
       | `Goaway ->
           (* The requests not answered yet were not processed. *)
           trace "conn %d: request %d, GOAWAY in %.2fs" conn.n id d;
           fun () ->
             later d (fun () ->
-                if not conn.gone_away then (
+                if
+                  (not conn.gone_away)
+                  && ((not !quiet)
+                     || !refused = None && (not conn.leaving)
+                        && only_pending conn)
+                then (
                   conn.gone_away <- true;
+                  if !quiet then (
+                    refused := Some conn.pending;
+                    List.iter
+                      (fun id ->
+                        if Hashtbl.mem streams id then Hashtbl.remove sound id)
+                      conn.pending);
                   List.iter not_processed conn.pending;
                   trace "conn %d: GOAWAY, not processed: %s" conn.n
                     (String.concat " " (List.map string_of_int conn.pending));
                   Server.inject (Lazy.force server)
-                    (Server.goaway ~last:0 ~code:0)))
+                    (Server.goaway ~last:0 ~code:0))
+                else if !quiet then respond ())
       | `Close ->
           trace "conn %d: request %d, the server closes in %.2fs" conn.n id d;
           fun () -> later d (fun () -> Server.close (Lazy.force server))
@@ -316,13 +521,16 @@ let h2_handler rng conn server reqd =
 (* The writes of a connection wait from some time on, for a while or for
    ever, or fail. *)
 let faults rng conn server =
-  if !focus = `Behind || (!focus = `Any && chance rng 2) then
+  if
+    !focus = `Behind
+    || (!focus = `Any && ((not !quiet) || !quiet_stalls) && chance rng 2)
+  then
     later (Random.State.float rng 3.) (fun () ->
         match socket_of server with
         | Some s when not s.closed -> (
             conn.faulty <- true;
             match
-              if !focus = `Behind then `Stall
+              if !focus = `Behind || !quiet then `Stall
               else pick rng [ `Stall; `Stall; `Stall; `Stuck; `Break ]
             with
             | `Stall ->
@@ -376,6 +584,17 @@ let frames frame =
     in
     go 0
 
+(* The connections to a proxy that open a tunnel: whether the client has
+   written in it. Before that, their bytes are not HTTP/2's. *)
+let tunnels : (Server.t * bool ref) list ref = ref []
+
+let in_tunnel s way =
+  match List.assq_opt s.Vrun.server !tunnels with
+  | None -> true
+  | Some written ->
+      if way = `Written && s.server.tunnel <> None then written := true;
+      !written
+
 (* What the test sees of a connection's PINGs. *)
 type wire = {
   mutable pings : int;
@@ -426,17 +645,17 @@ let gone_silent s =
 let see_bytes s way data =
   let w = wire s in
   match way with
-  | `Written -> w.written data
+  | `Written -> if in_tunnel s way then w.written data
   | `Read ->
       ignore (gone_silent s : bool);
       w.last_read <- Vrun.now ();
       last_wire := Some w;
-      w.read data
+      if in_tunnel s way then w.read data
 
-(* The connections open that are still in the pool: not past their
+(* The connections open to [host] that are still in the pool: not past their
    lifetime (less 10%), nor sent GOAWAY, nor silent. Those that left the pool close
    once their requests end, and do not count. *)
-let in_pool config =
+let in_pool config host =
   List.length
     (List.filter
        (fun s ->
@@ -448,7 +667,7 @@ let in_pool config =
          &&
          match List.assq_opt s.Vrun.server !conns with
          | Some c ->
-             (not c.gone_away)
+             c.host = host && (not c.gone_away) && (not c.leaving)
              (* One whose writes fail takes no request more. *)
              && (not (broken s.Vrun.server))
              && (not (gone_silent s))
@@ -489,23 +708,105 @@ let switching_server rng () =
   in
   Lazy.force server
 
-let hosts rng config ~https ~max_concurrent =
+(* {2 Proxies} *)
+
+(* The host whose connections are those of the pool that this one is in: through
+   an http:// proxy, http requests all share the proxy's. *)
+let proxy_name = "proxy.test"
+
+(* The first bytes of an http:// proxy's connection: a CONNECT opens a tunnel
+   to the host's server, [origin], and other requests are for [server]. *)
+let http_proxy conn server origin =
+  let head = Buffer.create 100 in
+  server.Server.raw <-
+    Some
+      (fun data ->
+        Buffer.add_string head data;
+        let h = Buffer.contents head in
+        if not (is_prefix "CONNECT " h) then (
+          conn.host <- proxy_name;
+          tunnels := List.filter (fun (s, _) -> s != server) !tunnels;
+          server.raw <- None;
+          Server.choose server `Http1;
+          Server.deliver server h)
+        else if String.ends_with ~suffix:"\r\n\r\n" h then (
+          let i = String.index h ':' in
+          conn.host <- String.sub h 8 (i - 8);
+          Server.send server "HTTP/1.1 200 OK\r\n\r\n";
+          Server.open_tunnel server (origin conn.host)))
+
+(* The addresses of the hosts, for a socks5:// proxy. *)
+let addresses =
+  [
+    ("example.test", ("192.0.2.1", "2001:db8::1"));
+    ("other.test", ("192.0.2.2", "2001:db8::2"));
+    ("ws.test", ("192.0.2.3", "2001:db8::3"));
+  ]
+
+let socks_proxy config ~by_name conn server origin =
+  let got = Buffer.create 100 and greeted = ref false in
+  server.Server.raw <-
+    Some
+      (fun data ->
+        Buffer.add_string got data;
+        let g = Buffer.contents got in
+        let n = String.length g in
+        if (not !greeted) && n >= 3 then (
+          greeted := true;
+          Buffer.clear got;
+          Server.send server "\005\000")
+        else if !greeted && n >= 5 then (
+          let of_address a =
+            fst
+              (List.find
+                 (fun (_, (v4, v6)) ->
+                   List.exists
+                     (fun x -> Ipaddr.compare (Ipaddr.of_string_exn x) a = 0)
+                     [ v4; v6 ])
+                 addresses)
+          in
+          let host, family =
+            match g.[3] with
+            | '\001' ->
+                ( of_address (V4 (Ipaddr.V4.of_octets_exn (String.sub g 4 4))),
+                  Some `Ipv4 )
+            | '\004' ->
+                ( of_address (V6 (Ipaddr.V6.of_octets_exn (String.sub g 4 16))),
+                  Some `Ipv6 )
+            | _ -> (String.sub g 5 (Char.code g.[4]), None)
+          in
+          (match (family, config.C.address_family) with
+          | None, _ when by_name -> ()
+          | (Some `Ipv4, `Ipv4 | Some `Ipv6, (`Ipv6 | `Any)) when not by_name ->
+              ()
+          | _ -> violation "conn %d: not the address asked for" conn.n);
+          conn.host <- host;
+          Server.send server "\005\000\000\001\000\000\000\000\000\000";
+          Server.open_tunnel server (origin host)))
+
+let hosts rng config ~https ~max_concurrent ~names ~proxy =
   let n = ref 0 in
   Vrun.hosts :=
     function
-    | "ws.test", _ -> Vrun.Serve (switching_server rng)
-    | _ -> (
+    | "ws.test", _ when proxy = `None -> Vrun.Serve (switching_server rng)
+    | name, _ -> (
         (* The connection's number (a refused one has one too). *)
         incr n;
         (* Once what happens at this instant is done: a connection that
          failed may close its socket just after the next one opens. *)
         let this = !n in
         Vrun.after 0. (fun () ->
-            if in_pool config > config.C.max_connections then
-              violation "connection %d: %d connections open (cap %d)" this
-                (in_pool config) config.C.max_connections);
+            List.iter
+              (fun host ->
+                let open_ = in_pool config host in
+                if open_ > config.C.max_connections then
+                  violation "connection %d: %d connections open to %s (cap %d)"
+                    this open_ host config.C.max_connections)
+              names);
         match
-          pick rng [ `Serve; `Serve; `Serve; `Serve; `Serve; `Refuse; `Hang ]
+          if !quiet then `Serve
+          else
+            pick rng [ `Serve; `Serve; `Serve; `Serve; `Serve; `Refuse; `Hang ]
         with
         | `Refuse ->
             trace "conn %d: refused" !n;
@@ -518,25 +819,46 @@ let hosts rng config ~https ~max_concurrent =
             let conn =
               {
                 n = !n;
+                host = (if proxy = `None then name else "");
                 opened_at = Vrun.now ();
                 gone_away = false;
+                leaving = false;
                 pending = [];
                 faulty = false;
                 requests = 0;
+                used_at = infinity;
                 keep_alive = None;
               }
             in
             Vrun.Serve
               (fun () ->
+                (* What the handlers act on is the connection's server: a
+                   proxy's, if there is one. *)
                 let rec server =
-                  lazy
-                    (Server.create ?max_concurrent
-                       ?h2:
-                         (* In clear, a server with HTTP/2 speaks it. *)
-                         (if https then
-                            Some (fun reqd -> h2_handler rng conn server reqd)
-                          else None)
-                       (fun reqd -> h1_handler rng conn server reqd))
+                  lazy (if proxy = `None then make () else make_proxy ())
+                and make () =
+                  Server.create ?max_concurrent
+                    ?h2:
+                      (* In clear, a server with HTTP/2 speaks it. Behind a
+                         proxy, it may do so before the runner's TLS says what
+                         the client offers. *)
+                      (if
+                         https
+                         && (proxy = `None || List.mem `Http2 config.C.protocols)
+                       then Some (fun reqd -> h2_handler rng conn server reqd)
+                       else None)
+                    (fun reqd -> h1_handler rng conn server reqd)
+                and make_proxy () =
+                  let p = make () in
+                  tunnels := (p, ref false) :: !tunnels;
+                  let origin = function
+                    | "ws.test" -> switching_server rng ()
+                    | _ -> make ()
+                  in
+                  (match proxy with
+                  | `Http | `None -> http_proxy conn p origin
+                  | `Socks by_name -> socks_proxy config ~by_name conn p origin);
+                  p
                 in
                 let server = Lazy.force server in
                 conns := (server, conn) :: !conns;
@@ -566,6 +888,7 @@ let post_body rng ~id ~over =
       Hashtbl.replace request_body id b;
       String b
   | `Stream ->
+      Hashtbl.replace streams id ();
       let pieces = Random.State.int rng (pick rng [ 5; 5; 200 ]) in
       let size = 1 + Random.State.int rng 2000 in
       let b = bytes ~id (pieces * size) in
@@ -573,6 +896,7 @@ let post_body rng ~id ~over =
       let fails_at =
         if chance rng 4 then Some (Random.State.int rng (pieces + 1)) else None
       in
+      if fails_at <> None then Hashtbl.remove sound id;
       let slow = Random.State.bool rng in
       trace "request %d: a stream of %d pieces of %d bytes%s" id pieces size
         (match fails_at with
@@ -644,6 +968,9 @@ let read_response rng ~id (body : Client.Body.t) =
     | Error e ->
         trace "request %d: body: %s" id (C.error_to_string e);
         check_ping id e;
+        if must_succeed id then
+          violation "request %d: no reason for its body to fail: %s" id
+            (C.error_to_string e);
         if not (is_prefix b all) then
           violation "request %d: got another response, cut short" id;
         Vrun.return false
@@ -702,7 +1029,7 @@ let read_response rng ~id (body : Client.Body.t) =
 let check_keep_alive ~id =
   match Hashtbl.find_opt conn_of id with
   | Some (server, ({ keep_alive = Some n; _ } as conn), nth)
-    when Server.protocol server = Some `Http1 ->
+    when Server.protocol (Server.innermost server) = Some `Http1 ->
       Vrun.after
         (float (n - 1) +. 0.01)
         (fun () ->
@@ -714,7 +1041,7 @@ let check_keep_alive ~id =
           | _ -> ())
   | _ -> ()
 
-let request rng client ~id ~https =
+let request rng client ~id ~https ~names =
   let meth = if !focus = `Behind then `POST else pick rng [ `GET; `POST ] in
   if meth = `POST then Hashtbl.replace posts id ();
   if !focus <> `Behind && (!focus = `Shared || chance rng 2) then
@@ -732,10 +1059,22 @@ let request rng client ~id ~https =
         `Read; `Read; `Read; `Read; `Idle_timeout; `Idle_timeout; `Abort; `Leave;
       ]
   in
+  (* In a quiet run, half of the requests have all their time. *)
+  let sound_one = !quiet && chance rng 2 in
+  let timeout = if sound_one then 300. else timeout in
+  let deadline = if sound_one then None else deadline in
+  let cancel_after = if sound_one then None else cancel_after in
+  let what = if sound_one && what = `Idle_timeout then `Read else what in
+  if sound_one then Hashtbl.replace sound id false;
   let over = ref false in
   let start = Vrun.now () in
   Hashtbl.replace started id start;
-  let url = (if https then "https" else "http") ^ "://example.test/" in
+  let url =
+    (if https then "https" else "http")
+    ^ "://"
+    ^ List.nth names (id mod List.length names)
+    ^ "/"
+  in
   let headers = [ ("x-id", string_of_int id) ] in
   let body : Client.body =
     if meth = `POST then post_body rng ~id ~over else Empty
@@ -799,12 +1138,21 @@ let request rng client ~id ~https =
         | e -> Vrun.fail e)
   in
   over := true;
+  Hashtbl.replace ended id ();
+  Option.iter
+    (fun (_, conn, nth) ->
+      (* The next one may have come at this same instant. *)
+      if conn.requests = nth then conn.used_at <- Vrun.now ())
+    (Hashtbl.find_opt conn_of id);
   (match Hashtbl.find_opt released id with
   | Some 0 -> violation "request %d: over, and its stream not released" id
   | _ -> ());
   (match r with
-  | None | Some (Ok ()) -> ()
+  | None -> if must_succeed id then violation "request %d: cancelled" id
+  | Some (Ok ()) -> if Hashtbl.mem sound id then Hashtbl.replace sound id true
   | Some (Error e) ->
+      if must_succeed id then
+        violation "request %d: no reason to fail: %s" id (C.error_to_string e);
       head_timed ();
       trace "request %d (%s): %s%s" id (C.meth_to_string meth)
         (C.error_to_string e)
@@ -817,10 +1165,14 @@ let request rng client ~id ~https =
 (* A connection that switches protocols, whose writes may fail while the
    server's messages come: all of them are read, then the end. *)
 let upgrade rng client ~id =
+  let start = Vrun.now () in
   let* r = Client.upgrade client ~protocol:"x" `GET "http://ws.test/" in
   match r with
   | Error e ->
       trace "request %d (upgrade): %s" id (C.error_to_string e);
+      if !quiet && start < !closed_at then
+        violation "request %d (upgrade): no reason to fail: %s" id
+          (C.error_to_string e);
       Vrun.return ()
   | Ok (`Response _) ->
       violation "request %d: not switched" id;
@@ -876,10 +1228,37 @@ let run_seed seed =
   conns := [];
   wires := [];
   last_wire := None;
+  tunnels := [];
+  Hashtbl.reset sound;
+  Hashtbl.reset started;
+  Hashtbl.reset streams;
+  Hashtbl.reset ended;
+  closed_at := infinity;
+  refused := None;
+  decoders_open := 0;
+  quiet := seed mod 4 = 1;
+  quiet_stalls := seed mod 8 = 1;
   Vrun.reset ();
+  (Vrun.addresses :=
+     fun host ->
+       Option.map
+         (fun (v4, v6) -> List.map Ipaddr.of_string_exn [ v6; v4 ])
+         (List.assoc_opt host addresses));
   Vrun.on_bytes := see_bytes;
   let rng = Random.State.make [| seed |] in
   focus := pick rng [ `Any; `Any; `Any; `Shared; `Behind; `Behind ];
+  if !quiet then focus := `Any;
+  (* The settings below have a generator of their own, so that the seeds keep
+     what they draw from the other. *)
+  let extra = Random.State.make [| seed; 1 |] in
+  let proxy =
+    pick extra
+      [ `None; `None; `None; `None; `Http; `Http; `Socks true; `Socks false ]
+  in
+  let names =
+    if !focus = `Any && chance extra 3 then [ "example.test"; "other.test" ]
+    else [ "example.test" ]
+  in
   let https =
     match !focus with
     | `Any | `Behind -> Random.State.bool rng
@@ -905,21 +1284,26 @@ let run_seed seed =
       protocols =
         (if !focus <> `Any || Random.State.int rng 4 > 0 then [ `Http1; `Http2 ]
          else [ `Http1 ]);
-      ping_timeout = 0.5 +. Random.State.float rng 5.;
+      ping_timeout =
+        (let d = 0.5 +. Random.State.float rng 5. in
+         if !quiet then 30. else d);
       max_lifetime =
         (if Random.State.bool rng then 2. +. Random.State.float rng 20.
          else 600.);
       non_idempotent_reuse = Random.State.float rng 5.;
       queue_timeout =
-        (if Random.State.int rng 4 = 0 then 0.5 +. Random.State.float rng 5.
+        (if Random.State.int rng 4 = 0 && not !quiet then
+           0.5 +. Random.State.float rng 5.
          else infinity);
       response_timeout =
-        (if Random.State.int rng 4 = 0 then 0.5 +. Random.State.float rng 5.
+        (if Random.State.int rng 4 = 0 && not !quiet then
+           0.5 +. Random.State.float rng 5.
          else infinity);
       (* Never infinite: a server that goes silent in the middle of a body
          would hold its request for ever. *)
       read_timeout =
-        (if Random.State.int rng 4 = 0 then 0.5 +. Random.State.float rng 5.
+        (if Random.State.int rng 4 = 0 && not !quiet then
+           0.5 +. Random.State.float rng 5.
          else 30.);
       fail_fast =
         (if Random.State.int rng 4 = 0 then Random.State.float rng 5. else 0.);
@@ -938,9 +1322,26 @@ let run_seed seed =
       http2_idle_timeout = config.idle_timeout;
       http2_idle_ping = config.idle_timeout /. 3.;
       http2_idle_ping_interval = config.idle_timeout /. 4.;
+      http2_busy_ping =
+        (if chance extra 3 then Random.State.float extra 20. else infinity);
+      decompress = chance extra 3;
+      decoders = (if Random.State.bool extra then [ flip_decoder ] else []);
+      address_family = pick extra [ `Any; `Ipv4; `Ipv6 ];
+      proxy =
+        (let url url = C.Proxy { url; no_proxy = "" } in
+         match proxy with
+         | `None -> No_proxy
+         | `Http -> url "http://proxy.test:3128"
+         | `Socks true -> url "socks5h://proxy.test:3128"
+         | `Socks false -> url "socks5://proxy.test:3128");
+      (* A proxy resolves the name, and may be anywhere. *)
+      cleartext = Cleartext_anywhere;
     }
   in
-  trace "seed %d: %s, HTTP/2 %b, cap %d, idle %.2fs, lifetime %.2fs" seed
+  max_lifetime := config.max_lifetime;
+  non_idempotent_reuse := config.non_idempotent_reuse;
+  trace "seed %d: %s%s, HTTP/2 %b, cap %d, idle %.2fs, lifetime %.2fs" seed
+    (if !quiet then "quiet, " else "")
     (if https then "https" else "http")
     (List.mem `Http2 config.protocols)
     config.max_connections config.idle_timeout config.max_lifetime;
@@ -962,7 +1363,7 @@ let run_seed seed =
           | Some (Some w) -> w.last_read
           | _ -> neg_infinity
         in
-        pings := (Vrun.now (), why = `Check, last_read) :: !pings
+        pings := (Vrun.now (), why, last_read) :: !pings
     | _ -> ());
     (match e.what with
     | `Ping_sent `Idle -> incr idle_pings
@@ -996,13 +1397,14 @@ let run_seed seed =
     else None
   in
   one_stream := max_concurrent = Some 1;
-  hosts rng config ~https ~max_concurrent;
+  hosts rng config ~https ~max_concurrent ~names:(proxy_name :: names) ~proxy;
   let n = 1 + Random.State.int rng 15 in
   (* Sometimes, [close] while requests go on: they still end. *)
-  (if Random.State.int rng 3 = 0 then
+  (if Random.State.int rng (if !quiet then 2 else 3) = 0 then
      let at = Random.State.float rng 10. in
      Vrun.after at (fun () ->
          trace "close";
+         closed_at := Vrun.now ();
          Client.close client));
   let finished = ref 0 in
   (* Sometimes many at once. *)
@@ -1014,7 +1416,7 @@ let run_seed seed =
           Vrun.spawn () (fun () ->
               let* () =
                 if chance rng 20 then upgrade rng client ~id
-                else request rng client ~id ~https
+                else request rng client ~id ~https ~names
               in
               incr finished;
               Vrun.return ()))
@@ -1048,8 +1450,8 @@ let run_seed seed =
     unsent;
   (* Each request opens at most two connections (one if it is not sent
      again), and the pool a few ahead for the queue. *)
-  if !Vrun.connects > (2 * n) + config.max_connections then
-    violation "%d connections for %d requests" !Vrun.connects n;
+  if !Vrun.connects > (2 * n) + (List.length names * config.max_connections)
+  then violation "%d connections for %d requests" !Vrun.connects n;
   let stats = Client.stats client in
   for id = 1 to stats.opened do
     if Hashtbl.find_opt events id <> Some `Over then
@@ -1064,6 +1466,27 @@ let run_seed seed =
   if (!idle_pings, !busy_pings) <> (stats.idle_pings, stats.busy_pings) then
     violation "PINGs: %d idle and %d busy in the events, %d and %d counted"
       !idle_pings !busy_pings stats.idle_pings stats.busy_pings;
+  if stats.opened <> !Vrun.connects then
+    violation "%d connections counted of %d" stats.opened !Vrun.connects;
+  if !quiet && (stats.connect_failures, stats.failures) <> (0, 0) then
+    violation "%d connections failed to open, and %d later, without a reason"
+      stats.connect_failures stats.failures;
+  (* Those refused may have ended in the meantime. *)
+  (match !refused with
+  | Some ids ->
+      let must = List.length (List.filter (Hashtbl.mem sound) ids) in
+      if stats.sent_again < must || stats.sent_again > List.length ids then
+        violation "%d requests sent again, of %d refused" stats.sent_again
+          (List.length ids)
+  | None ->
+      if !quiet && stats.sent_again > 0 then
+        violation "%d requests sent again, without a reason" stats.sent_again);
+  if !decoders_open <> 0 then violation "%d decoders not closed" !decoders_open;
+  Hashtbl.iter
+    (fun id ok ->
+      if ok && times id <> 1 then
+        violation "request %d: processed %d times" id (times id))
+    sound;
   if Client.connection_list client <> [] then
     violation "connections listed once idle";
   if live () > 0 then
