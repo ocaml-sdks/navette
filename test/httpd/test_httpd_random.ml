@@ -4,13 +4,18 @@
    stop reading, keep their windows shut, reset streams or make the server
    reset them, send garbage, or leave midway. The handlers answer late,
    stream, do not read the request's body, or not all of it, raise, or
-   compress; the server is sometimes drained or closed. Each run checks what
+   compress; the server is sometimes drained or closed. The connections of
+   some runs come from a driver with its own TLS, some servers speak one
+   protocol only, and some have low limits on the target and the headers of a
+   request, which a few requests reach or pass. Each run checks what
    must always hold:
 
    - a handler gets the requests that a client sent, once each, and nothing
      that a client hid in another request;
    - a request's body that the handler reads to its end is the client's, and
      the client had sent its end;
+   - a request within the limits is served, and one past them is refused, with
+     414 or 431, and has no handler;
    - each response is the one to its request, and whole, or cut in a way that
      the client can see;
    - a client that does nothing wrong has all its responses, unless the server
@@ -82,6 +87,11 @@ let float x = Random.State.float !rng x
 let chance p = Random.State.float !rng 1. < p
 let pick l = List.nth l (int (List.length l))
 
+(* For the settings that came later, so that the seeds keep what they draw from
+   the other. *)
+let extra = ref (Random.State.make [| 0 |])
+let pick_extra l = List.nth l (Random.State.int !extra (List.length l))
+
 (* {1 Requests}
 
    What the client sends, what the handler does with it, and what the client
@@ -104,6 +114,9 @@ type plan = {
   piece_delay : float;
   compress : bool;
   trailers : bool;
+  target : string;
+  padding : (string * string) list; (* a header that makes the others long *)
+  too_long : int list; (* the statuses of a refusal, if it is past a limit *)
   mutable upload_sent : bool; (* to its end *)
   mutable garbled : bool; (* with something else *)
   mutable calls : int; (* of the handler *)
@@ -138,8 +151,33 @@ let content id n =
   String.init n (fun i ->
       Char.unsafe_chr (97 + (((i * 7) + (i / 97) + id) mod 26)))
 
+let low_target = 100
+let low_headers = 1500
+
 let new_plan conn =
   let id = Hashtbl.length plans + 1 in
+  (* At the limits, or past them. *)
+  let slash_id = "/" ^ string_of_int id in
+  let longer n =
+    slash_id ^ "?" ^ String.make (n - String.length slash_id - 1) 'x'
+  in
+  let target, padding, too_long =
+    let low_target_ = !config.max_target = low_target
+    and low_headers_ = !config.max_headers = low_headers in
+    match
+      pick_extra [ `No; `No; `No; `No; `No; `No; `At; `Target; `Headers ]
+    with
+    | `At when low_target_ -> (longer low_target, [], [])
+    | `Target when low_target_ ->
+        (longer (low_target + pick_extra [ 1; 1; 50 ]), [], [ 414 ])
+    | `Headers when low_headers_ ->
+        ( slash_id,
+          [
+            ("x-padding", String.make (low_headers + pick_extra [ 0; 3000 ]) 'x');
+          ],
+          [ 431 ] )
+    | _ -> (slash_id, [], [])
+  in
   let meth = pick [ "GET"; "GET"; "POST"; "POST"; "POST"; "HEAD" ] in
   let size () =
     pick [ 0; 1; int 100; int 2000; int 2000; int 20_000; int 60_000 ]
@@ -162,6 +200,9 @@ let new_plan conn =
       piece_delay = pick [ 0.; 0.; float (max_delay /. 10.) ];
       compress = chance 0.2;
       trailers = chance 0.2;
+      target;
+      padding;
+      too_long;
       upload_sent = false;
       garbled = false;
       calls = 0;
@@ -202,6 +243,8 @@ let fails_midway p =
       | Pieces | Pieces_of_length -> p.meth <> "HEAD")
 
 (* {1 The handlers} *)
+
+let on_tls = ref false
 
 let read_upload conn p (r : S.request) =
   let check_prefix got ~whole =
@@ -279,6 +322,10 @@ let handler (r : S.request) =
       p.calls <- p.calls + 1;
       trace "handler %d on %d: %s, upload %d" p.id conn.n p.meth
         (String.length p.upload);
+      if p.too_long <> [] then violation "request %d: over the limits" p.id;
+      if r.target <> p.target && p.meth <> "CONNECT" then
+        violation "request %d: the target %s" p.id r.target;
+      if r.https <> !on_tls then violation "request %d: https is wrong" p.id;
       if p.calls > 1 then violation "request %d: %d calls" p.id p.calls;
       if Navette_kit.Method.to_string r.meth <> p.meth then
         violation "request %d: %s instead of %s" p.id
@@ -380,6 +427,12 @@ let check_response p ~status ~headers body =
     && String.equal body (response_body p)
   in
   match status with
+  | _ when p.too_long <> [] ->
+      if
+        (Hashtbl.find conns p.conn).clean
+        && (not (List.mem status p.too_long))
+        && not (!stopping && status = 503)
+      then violation "request %d: over a limit, and %d" p.id status
   | 200 ->
       if id <> Some (string_of_int p.id) then
         violation "request %d: the response to %s" p.id
@@ -660,11 +713,11 @@ let h1_client c =
       let connect = hostile && p.meth = "GET" && chance 0.1 in
       let head =
         let target =
-          if connect then "CONNECT a:1" else p.meth ^ " /" ^ string_of_int p.id
+          if connect then "CONNECT a:1" else p.meth ^ " " ^ p.target
         in
         let headers =
           [ ("Host", "a"); ("x-id", string_of_int p.id) ]
-          @ accept_encoding () @ connection @ expect @ framing
+          @ p.padding @ accept_encoding () @ connection @ expect @ framing
           @ if both_lengths then [ ("Content-Length", "3") ] else []
         in
         Printf.sprintf "%s HTTP/%s\r\n%s\r\n" target version
@@ -706,14 +759,15 @@ let h1_client c =
             (* Neither the method nor what comes after is what the plan
                says. *)
             Hashtbl.replace plans p.id
-              { p with meth = "CONNECT"; upload_sent = true };
+              { p with meth = "CONNECT"; upload_sent = true; too_long = [] };
           p.upload_sent <- true;
           let* () = send c ~pause all in
           if both_lengths || connect then
             (* This must not be read as a request. *)
             let* () = send c ~pause "GET /hidden HTTP/1.1\r\nHost: a\r\n\r\n" in
             return ()
-          else if connection <> [] || version = "1.0" then return ()
+          else if connection <> [] || version = "1.0" || p.too_long <> [] then
+            return ()
           else
             let* () =
               if chance 0.5 then return ()
@@ -1017,10 +1071,10 @@ let h2_client c =
         [
           (":method", p.meth);
           (":scheme", "http");
-          (":path", "/" ^ string_of_int p.id);
+          (":path", p.target);
           ("x-id", string_of_int p.id);
         ]
-        @ accept_encoding ()
+        @ p.padding @ accept_encoding ()
         @
         if with_body && chance 0.5 then
           [ ("content-length", string_of_int (String.length p.upload)) ]
@@ -1179,12 +1233,17 @@ let flood_client c =
   trace "client %d: flood%s, %d bytes taken, %d handlers" c.conn.n
     (if resets then " of resets" else "")
     taken !flood_calls;
-  if (not up.gone) && taken > 1_500_000 then
+  (* Before it closes a connection whose protocol it does not speak, the server
+     reads for a second, so that the client can read why. *)
+  let served =
+    List.mem (if c.conn.h2 then `Http2 else `Http1) !config.protocols
+  in
+  if served && (not up.gone) && taken > 1_500_000 then
     violation "connection %d: %d bytes read, and nothing sent" c.conn.n taken;
   (* The last requests may be on their way, and some of the allowance has come
      back. *)
   if
-    resets && (not up.gone)
+    served && resets && (not up.gone)
     && !config.max_concurrent_streams > 0
     && !i - 300 > !config.max_resets
   then violation "connection %d: %d requests reset, and it goes on" c.conn.n !i;
@@ -1196,6 +1255,7 @@ let run_seed seed =
   Vrun.reset ();
   R.on_close := ignore;
   rng := Random.State.make [| seed |];
+  extra := Random.State.make [| seed; 1 |];
   Hashtbl.reset plans;
   Hashtbl.reset conns;
   violations := [];
@@ -1216,7 +1276,19 @@ let run_seed seed =
       read_timeout = seconds ();
       write_timeout = seconds ();
       min_data_rate = pick [ 0; 0; 1; 100; 10_000 ];
+      protocols =
+        pick_extra
+          [
+            [ `Http1; `Http2 ];
+            [ `Http1; `Http2 ];
+            [ `Http1; `Http2 ];
+            [ `Http1 ];
+            [ `Http2 ];
+          ];
+      max_target = pick_extra [ 32_768; low_target ];
+      max_headers = pick_extra [ 262_144; low_headers ];
     };
+  on_tls := pick_extra [ true; false; false ];
   let cfg = !config in
   trace
     "seed %d: %d streams, %d connections, header %.0f, idle %.0f, read %.0f, \
@@ -1294,6 +1366,7 @@ let run_seed seed =
           in
           handler r)
   in
+  let handshakes = ref 0 in
   let checks = ref [] in
   let clients = 1 + int 4 in
   let connect n =
@@ -1307,6 +1380,19 @@ let run_seed seed =
         stopped_reading = false;
       }
     in
+    let conn =
+      if !on_tls then
+        {
+          conn with
+          h2 =
+            (conn.h2 && cfg.protocols <> [ `Http1 ])
+            || cfg.protocols = [ `Http2 ];
+        }
+      else conn
+    in
+    (* The server cuts it. *)
+    if not (List.mem (if conn.h2 then `Http2 else `Http1) cfg.protocols) then
+      conn.clean <- false;
     (* This one would have no stream. *)
     if conn.h2 && cfg.max_concurrent_streams = 0 then conn.clean <- false;
     Hashtbl.replace conns n conn;
@@ -1342,8 +1428,19 @@ let run_seed seed =
                (Buffer.length up.data))
          else on_close s);
     Vrun.spawn () (fun () ->
-        if waits then S.serve server theirs ~next:ignore
-        else S.serve server theirs);
+        let next = if waits then Some ignore else None in
+        if !on_tls then
+          let close () = R.close theirs in
+          S.accept ?next server ~close (fun place ->
+              (* The handshake. *)
+              let started = Vrun.now () in
+              incr handshakes;
+              let* () = sleep (pick_extra [ 0.; 0.; 0.01 ]) in
+              decr handshakes;
+              S.serve_tls server ~started ~place
+                ~protocol:(if conn.h2 then `Http2 else `Http1)
+                theirs)
+        else S.serve ?next server theirs);
     if refused then (
       let* () = sleep 0.001 in
       if not up.gone then violation "connection %d: not refused" n;
@@ -1396,7 +1493,8 @@ let run_seed seed =
               let d = Vrun.now () -. t0 in
               trace "drained in %.1f s" d;
               if d > timeout +. 1.1 then violation "drain took %.1f s" d;
-              if S.connections server > 0 then
+              (* The driver waits for the handshakes. *)
+              if S.connections server > !handshakes then
                 violation "drained, and %d connections" (S.connections server);
               return ()));
   let settle d =

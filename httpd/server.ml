@@ -2659,8 +2659,14 @@ module Make (R : RUNNER) = struct
           ~max_concurrent:config.max_concurrent_streams
           ~max_resets:config.max_resets ~window:config.stream_window
           ~connection_window:config.connection_window ~now:R.now
-          ~on_refused:(refused t ~peer) ?refusal_page:own_page
-          ~max_target:config.max_target ~max_headers:config.max_headers
+          ~on_refused:(fun refusal ->
+            (* A request too, for the timeouts. *)
+            (match refusal with
+            | Refused_request _ -> requests_seen := !requests_seen + 1
+            | _ -> ());
+            refused t ~peer refusal)
+          ?refusal_page:own_page ~max_target:config.max_target
+          ~max_headers:config.max_headers
           ~new_pace:(fun () ->
             Connection.Pace.create ~rate:config.min_data_rate
               ~allowance:config.write_timeout)

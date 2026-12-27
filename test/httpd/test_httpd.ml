@@ -5430,51 +5430,60 @@ let () =
 
 (* A client pipelines requests and does not read: the server stops taking those
    that it has read, and some are still in its buffer when it closes. No handler
-   gets the next: its stream would fail once the connection is over. *)
+   gets the next: its stream would fail once the connection is over. How many
+   requests it reads depends on the size of the responses: with 15,000 bytes,
+   httpun finds another one as it shuts down. *)
 let () =
   print "== a request left in a pipeline, and close";
-  Vrun.reset ();
-  let capacity = !Vrun.pipe_capacity in
-  Vrun.pipe_capacity := 4096;
-  let closed = ref false in
-  let handler (r : S.request) =
-    if !closed then (
-      print "  a handler gets a request, after close";
-      return
-        (S.response 200
-           (S.stream (fun () ->
-                let* () = sleep 0.1 in
-                failwith "it fails"))))
-    else
-      (* The others come meanwhile, all in one read. *)
-      let* () = if r.target = "/0" then sleep 0.2 else return () in
-      let* _ = S.Body.to_string r.body in
-      return (S.response 200 (String (String.make 100_000 'x')))
-  in
-  let server =
-    S.create ()
-      ~on_error:(fun _ e _ -> print "  error: %s" (Printexc.to_string e))
-      handler
-  in
-  let s, up = raw_connect server in
-  Vrun.run (fun () ->
-      let* () =
-        Vrun.write s
-          (List.init 20 (fun i ->
-               Printf.sprintf
-                 "POST /%d HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc"
-                 i))
+  List.iter
+    (fun size ->
+      Vrun.reset ();
+      let capacity = !Vrun.pipe_capacity in
+      Vrun.pipe_capacity := 4096;
+      let closed = ref false in
+      let handler (r : S.request) =
+        if !closed then (
+          print "  a handler gets a request, after close";
+          return
+            (S.response 200
+               (S.stream (fun () ->
+                    let* () = sleep 0.1 in
+                    failwith "it fails"))))
+        else
+          (* The others come meanwhile, all in one read. *)
+          let* () = if r.target = "/0" then sleep 0.2 else return () in
+          let* _ = S.Body.to_string r.body in
+          return (S.response 200 (String (String.make size 'x')))
       in
-      let* () = sleep 0.5 in
-      closed := true;
-      S.close server;
-      let* () = sleep 10. in
-      up.eof <- true;
-      sleep 1.);
-  Vrun.settle ();
-  Vrun.pipe_capacity := capacity;
-  print "connections: %d, timers: %d" (S.connections server)
-    (List.length !Vrun.timers)
+      let server =
+        S.create ()
+          ~on_error:(fun _ e _ -> print "  error: %s" (Printexc.to_string e))
+          handler
+      in
+      let s, up = raw_connect server in
+      Vrun.run (fun () ->
+          let* () =
+            Vrun.write s
+              (List.init 20 (fun i ->
+                   Printf.sprintf
+                     "POST /%d HTTP/1.1\r\n\
+                      Host: a\r\n\
+                      Content-Length: 3\r\n\
+                      \r\n\
+                      abc"
+                     i))
+          in
+          let* () = sleep 0.5 in
+          closed := true;
+          S.close server;
+          let* () = sleep 10. in
+          up.eof <- true;
+          sleep 1.);
+      Vrun.settle ();
+      Vrun.pipe_capacity := capacity;
+      print "%d bytes: connections: %d, timers: %d" size (S.connections server)
+        (List.length !Vrun.timers))
+    [ 5_000; 15_000; 100_000 ]
 
 (* Refused HTTP/2 HEAD request must not send an error body. *)
 let () =
@@ -5513,6 +5522,67 @@ let () =
       | Ok (st, Error e) ->
           print "HEAD 414: %d body_err=%s" st (C.error_to_string e)
       | Error e -> print "HEAD 414: err=%s" (C.error_to_string e));
+      Client.close client;
+      return ());
+  S.close server;
+  Vrun.settle ()
+
+(* Over HTTP/2, headers too large, and the body comes while the server prepares
+   its page: the client gets the page. The connection then stays, though
+   [header_timeout] has passed since its start: it has had a request. *)
+let () =
+  print "== HTTP/2: a refused request with a body, then another request";
+  Vrun.reset ();
+  let server =
+    S.create
+      ~config:
+        {
+          Httpd.Server.default_config with
+          max_headers = 1024;
+          header_timeout = 2.;
+        }
+      ~refusal_page:(fun { status; _ } ->
+        let* () = sleep 1. in
+        return ([], Printf.sprintf "page %d" status))
+      ()
+      (fun _ -> return (S.response 200 (String "ok")))
+  in
+  (Vrun.hosts :=
+     fun _ ->
+       Vrun.Pipe (fun sock -> Vrun.spawn () (fun () -> S.serve server sock)));
+  Vrun.run (fun () ->
+      let client =
+        Client.create ~tls:C.No_tls
+          ~config:
+            {
+              C.default_config with
+              protocols = [ `Http2_cleartext ];
+              proxy = C.No_proxy;
+            }
+          ()
+      in
+      let fetch ?headers ?body meth =
+        let* r =
+          Client.with_response client ?headers ?body meth "http://example.test/"
+            (fun resp ->
+              ok
+                (let* b = Client.Body.to_string resp.body in
+                 return (resp.status, b)))
+        in
+        (match r with
+        | Ok (st, Ok b) -> print "%d %s" st b
+        | Ok (st, Error e) -> print "%d, body: %s" st (C.error_to_string e)
+        | Error e -> print "%s" (C.error_to_string e));
+        return ()
+      in
+      let* () =
+        fetch `POST
+          ~headers:[ ("x-big", String.make 2000 'x') ]
+          ~body:(String "the body")
+      in
+      let* () = sleep 3. in
+      let* () = fetch `GET in
+      print "connections: %d" (Client.stats client).opened;
       Client.close client;
       return ());
   S.close server;

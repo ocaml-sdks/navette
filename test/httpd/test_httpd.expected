@@ -802,7 +802,7 @@ HTTP/2, no method, closed: not the program's, after 0.5 s
 a bad host, 1 refused
   refused: 400
   too slow, after 2.0 s
-  over after 10.0 s, 65535 bytes of pages
+  over after 20.0 s, 65535 bytes of pages
   connections: 0, timers: 0
 a bad host, 3 refused
   refused: 400
@@ -811,11 +811,11 @@ a bad host, 3 refused
   too slow, after 2.0 s
   too slow, after 2.0 s
   too slow, after 2.0 s
-  over after 10.0 s, 65535 bytes of pages
+  over after 20.0 s, 65535 bytes of pages
   connections: 0, timers: 0
 a bad host, read slowly, 1 refused
   refused: 400
-  over after 10.0 s, 200000 bytes of pages
+  over after 20.0 s, 200000 bytes of pages
   connections: 0, timers: 0
 no method, 1 refused
   refused: 400
@@ -833,7 +833,7 @@ no method, 3 refused
   connections: 0, timers: 0
 no method, read slowly, 1 refused
   refused: 400
-  over after 10.0 s, 200000 bytes of pages
+  over after 20.0 s, 200000 bytes of pages
   connections: 0, timers: 0
 == current_config
 at first: HTTP/1.1 200 OK, max_target 100
@@ -1124,9 +1124,15 @@ without on_response
   on_sent: 200, 5 bytes, complete: true
 /no
 == a request left in a pipeline, and close
-connections: 0, timers: 0
+5000 bytes: connections: 0, timers: 0
+15000 bytes: connections: 0, timers: 0
+100000 bytes: connections: 0, timers: 0
 == refused HTTP/2 HEAD has no body
 HEAD 414: 414 body_len=0
+== HTTP/2: a refused request with a body, then another request
+431 page 431
+200 ok
+connections: 1
 == debug logs
   200, the body: true
   200, the body: true

@@ -1269,7 +1269,10 @@ module Make (R : RUNNER) : sig
   (** What {!serve} does before it serves a connection, for a driver with its own
       TLS: [accept t ~close f] calls [on_connection], waits with [next], then
       calls [f], which should do the handshake, call {!serve_tls}, and close the
-      connection. If the connection is refused, it calls [close] and not [f]. *)
+      connection. If the connection is refused, it calls [close] and not [f].
+
+      {!val-drain} and {!val-close} do not wait for the handshakes in progress,
+      nor end them: that is for the driver to do. *)
 
   val on_make_way : place -> (unit -> unit) -> unit
   (** What to call if the server needs the place for another connection during the
