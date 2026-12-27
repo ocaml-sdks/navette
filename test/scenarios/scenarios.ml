@@ -13,11 +13,15 @@ let big = String.init size (fun i -> Char.chr (i * 7 / 100 land 255))
 
 (* {1 Peers} *)
 
-(* No read or write of a peer waits for ever. *)
+(* No read or write of a peer waits for ever: 20 s at most. On Windows, OCaml 5.4
+   gives the seconds to the system, which takes them for milliseconds. *)
 let limits fd =
-  Unix.setsockopt_float fd SO_RCVTIMEO 20.;
-  Unix.setsockopt_float fd SO_SNDTIMEO 20.
+  let limit = if Sys.win32 then 20_000. else 20. in
+  Unix.setsockopt_float fd SO_RCVTIMEO limit;
+  Unix.setsockopt_float fd SO_SNDTIMEO limit
 
+(* What a peer saw, or its failure, which is then in the output. *)
+let saying f = try f () with e -> Printexc.to_string e
 let close fd = try Unix.close fd with Unix.Unix_error _ -> ()
 
 (* Closes with a reset instead of an end. *)
@@ -205,7 +209,7 @@ module Make (D : DRIVER) = struct
       in_thread (fun () ->
           Fun.protect
             ~finally:(fun () -> close listener)
-            (fun () -> peer (fun () -> accept listener)))
+            (fun () -> saying (fun () -> peer (fun () -> accept listener))))
     in
     let client = D.client ~https:false config in
     let* () = f client (Printf.sprintf "http://127.0.0.1:%d/" port) in
@@ -432,7 +436,9 @@ module Make (D : DRIVER) = struct
       in_thread
         (fun () ->
           let fd = connect port in
-          Fun.protect ~finally:(fun () -> close fd) (fun () -> f fd))
+          Fun.protect
+            ~finally:(fun () -> close fd)
+            (fun () -> saying (fun () -> f fd)))
         ()
     in
     if s <> "" then print "the peer: %s" s;
