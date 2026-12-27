@@ -2,7 +2,7 @@
 
 open Httpc_test_support
 module C = Httpc.Client
-module Leaks = Leaks.Make (Httpc_eio) (Httpd_eio)
+module Check = Leaks.Make (Httpc_eio) (Httpd_eio)
 
 let listener ~sw net =
   let sock =
@@ -28,7 +28,7 @@ let once ~https ~protocols ~net ~clock () =
     else None
   in
   let server =
-    Httpd_eio.create ?tls ~sw ~clock ~on_error:(fun _ _ _ -> ()) Leaks.handler
+    Httpd_eio.create ?tls ~sw ~clock ~on_error:(fun _ _ _ -> ()) Check.handler
   in
   let sock, port = listener ~sw net in
   let listening =
@@ -46,7 +46,7 @@ let once ~https ~protocols ~net ~clock () =
       ~sw ~net ~clock ()
   in
   let url scheme port = Printf.sprintf "%s://127.0.0.1:%d" scheme port in
-  Leaks.round client
+  Check.round client
     ~base:(url (if https then "https" else "http") port)
     ~others:
       [
@@ -65,7 +65,7 @@ let () =
   Eio_main.run @@ fun env ->
   let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
   let check label ~https protocols =
-    Leaks.check label ~pause:(Eio.Time.sleep clock)
+    Check.check label ~pause:(Eio.Time.sleep clock)
       (once ~https ~protocols ~net ~clock)
   in
   check "HTTP/1.1" ~https:false [ `Http1 ];

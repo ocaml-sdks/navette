@@ -2,7 +2,7 @@
 
 open Httpc_test_support
 module C = Httpc.Client
-module Leaks = Leaks.Make (Httpc_async) (Httpd_async)
+module Check = Leaks.Make (Httpc_async) (Httpd_async)
 module Deferred = Async_kernel.Deferred
 module Socket = Async_unix.Unix.Socket
 
@@ -34,7 +34,7 @@ let once ~https ~protocols () =
     else None
   in
   let server =
-    Httpd_async.create ?tls ~on_error:(fun _ _ _ -> ()) Leaks.handler
+    Httpd_async.create ?tls ~on_error:(fun _ _ _ -> ()) Check.handler
   in
   let sock, port = listener () in
   let listening = Httpd_async.listen server sock in
@@ -51,7 +51,7 @@ let once ~https ~protocols () =
   in
   let url scheme port = Printf.sprintf "%s://127.0.0.1:%d" scheme port in
   let* () =
-    Leaks.round client
+    Check.round client
       ~base:(url (if https then "https" else "http") port)
       ~others:
         [
@@ -70,7 +70,7 @@ let once ~https ~protocols () =
 
 let () =
   let check label ~https protocols =
-    Leaks.check label
+    Check.check label
       ~pause:(fun d -> Async_kernel.Clock_ns.after (Core.Time_ns.Span.of_sec d))
       (once ~https ~protocols)
   in

@@ -153,8 +153,14 @@ module Make (C : Httpc.Client.S) (S : Httpd.Server.S) = struct
     List.iter (print "%s") (List.rev (Option.get !outcomes));
     outcomes := None;
     let* () = repeat (warm_up - 1) in
-    (* What closes in the background has some time. *)
-    let* () = pause 0.3 in
+    (* What closes in the background has some time. Lwt's own engine drops a
+       cancelled timer once those due before it are gone, such as that of the
+       first pause: hence the second. *)
+    let rest () =
+      let* () = pause 0.3 in
+      pause 0.01
+    in
+    let* () = rest () in
     let fds = descriptors () and tasks = threads () in
     let bytes = live_bytes () in
     let* () = repeat times in
@@ -165,7 +171,7 @@ module Make (C : Httpc.Client.S) (S : Httpd.Server.S) = struct
         settle (n - 1)
     in
     let* () = settle 50 in
-    let* () = pause 0.3 in
+    let* () = rest () in
     let more = descriptors () - fds in
     if more <= 0 then print "no descriptor left"
     else print "%d more descriptors after %d times" more times;
@@ -173,7 +179,15 @@ module Make (C : Httpc.Client.S) (S : Httpd.Server.S) = struct
     let more = threads () - tasks in
     if more < times / 4 then print "no thread left"
     else print "%d more threads after %d times" more times;
-    let each = (live_bytes () - bytes) / times in
+    let rec kept n =
+      let each = (live_bytes () - bytes) / times in
+      if each < 500 || n = 0 then return each
+      else
+        (* A connection may still be closing. *)
+        let* () = rest () in
+        kept (n - 1)
+    in
+    let* each = kept 10 in
     if each < 500 then print "nothing kept in memory"
     else print "%d bytes kept each time" each;
     return ()

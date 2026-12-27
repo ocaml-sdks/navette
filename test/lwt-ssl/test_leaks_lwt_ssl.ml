@@ -2,7 +2,7 @@
 
 open Httpc_test_support
 module C = Httpc.Client
-module Leaks = Leaks.Make (Httpc_lwt_ssl) (Httpd_lwt_ssl)
+module Check = Leaks.Make (Httpc_lwt_ssl) (Httpd_lwt_ssl)
 
 let ( let* ) = Lwt.bind
 
@@ -27,7 +27,7 @@ let once ~ca_file ~https ~protocols () =
     else None
   in
   let server =
-    Httpd_lwt_ssl.create ?context ~on_error:(fun _ _ _ -> ()) Leaks.handler
+    Httpd_lwt_ssl.create ?context ~on_error:(fun _ _ _ -> ()) Check.handler
   in
   let* sock, port = listener () in
   let listening = Httpd_lwt_ssl.listen server sock in
@@ -40,7 +40,7 @@ let once ~ca_file ~https ~protocols () =
   in
   let url scheme port = Printf.sprintf "%s://127.0.0.1:%d" scheme port in
   let* () =
-    Leaks.round client
+    Check.round client
       ~base:(url (if https then "https" else "http") port)
       ~others:
         [
@@ -63,7 +63,7 @@ let () =
   Out_channel.with_open_bin ca_file (fun oc ->
       output_string oc (X509.Certificate.encode_pem Certs.ca));
   let check label ~https protocols =
-    Leaks.check label ~pause:Lwt_unix.sleep (once ~ca_file ~https ~protocols)
+    Check.check label ~pause:Lwt_unix.sleep (once ~ca_file ~https ~protocols)
   in
   Lwt_main.run
     (let* () = check "HTTP/1.1" ~https:false [ `Http1 ] in
