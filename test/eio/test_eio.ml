@@ -141,9 +141,14 @@ let () =
       ~sw ~net ~clock ()
   in
   counted l [ capped ] (fun () ->
-      Eio.Fiber.List.iter
-        (fun p -> fetch capped (url p))
-        [ "/1"; "/2"; "/3"; "/4" ]);
+      (* The order in which the responses come is not known. *)
+      Eio.Fiber.List.map
+        (fun p ->
+          match Httpc_eio.request capped `GET (url p) with
+          | Error e -> C.error_to_string e
+          | Ok resp -> Printf.sprintf "%d %s" resp.status resp.body)
+        [ "/1"; "/2"; "/3"; "/4" ]
+      |> List.iter (print "%s"));
 
   (* The waiting request is cancelled, then the place frees before its
      fibre runs again: the place must not be lost. *)

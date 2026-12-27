@@ -78,9 +78,19 @@ let main () =
   in
   let* () =
     counted l [ capped ] (fun () ->
-        Lwt_list.iter_p
-          (fun p -> fetch capped (url p))
-          [ "/1"; "/2"; "/3"; "/4" ])
+        (* The order in which the responses come is not known. *)
+        let* lines =
+          Lwt_list.map_p
+            (fun p ->
+              let* r = Httpc_lwt.request capped `GET (url p) in
+              Lwt.return
+                (match r with
+                | Error e -> C.error_to_string e
+                | Ok resp -> Printf.sprintf "%d %s" resp.status resp.body))
+            [ "/1"; "/2"; "/3"; "/4" ]
+        in
+        List.iter (print "%s") lines;
+        Lwt.return ())
   in
   print "== a request cancelled with its promise";
   let* () =

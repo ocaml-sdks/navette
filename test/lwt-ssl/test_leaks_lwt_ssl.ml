@@ -14,12 +14,6 @@ let listener () =
   | Unix.ADDR_INET (_, port) -> Lwt.return (sock, port)
   | _ -> assert false
 
-(* A port where nothing listens. *)
-let unused_port () =
-  let* sock, port = listener () in
-  let* () = Lwt_unix.close sock in
-  Lwt.return port
-
 let once ~ca_file ~https ~protocols () =
   let context =
     if https then
@@ -31,7 +25,7 @@ let once ~ca_file ~https ~protocols () =
   in
   let* sock, port = listener () in
   let listening = Httpd_lwt_ssl.listen server sock in
-  let* unused = unused_port () in
+  let unused = Lazy.force Leaks.unused_port in
   let client =
     Httpc_lwt_ssl.create
       ~context:(Httpc_lwt_ssl.context ~ca_file ())

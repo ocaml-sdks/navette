@@ -13,9 +13,6 @@ let listener ~sw net =
   | `Tcp (_, port) -> (sock, port)
   | _ -> assert false
 
-(* A port where nothing listens. *)
-let unused_port net = Eio.Switch.run (fun sw -> snd (listener ~sw net))
-
 let once ~https ~protocols ~net ~clock () =
   Eio.Switch.run @@ fun sw ->
   let tls =
@@ -34,7 +31,7 @@ let once ~https ~protocols ~net ~clock () =
   let listening =
     Eio.Fiber.fork_promise ~sw (fun () -> Httpd_eio.listen server sock)
   in
-  let unused = unused_port net in
+  let unused = Lazy.force Leaks.unused_port in
   let authenticator =
     X509.Authenticator.chain_of_trust
       ~time:(fun () -> Some (Ptime_clock.now ()))

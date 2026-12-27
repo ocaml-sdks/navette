@@ -13,9 +13,6 @@ let listener ~sw net =
   | `Tcp (_, port) -> (sock, port)
   | _ -> assert false
 
-(* A port where nothing listens. *)
-let unused_port net = Eio.Switch.run (fun sw -> snd (listener ~sw net))
-
 let once ~ca_file ~https ~protocols ~net ~clock () =
   Eio.Switch.run @@ fun sw ->
   let context =
@@ -32,7 +29,7 @@ let once ~ca_file ~https ~protocols ~net ~clock () =
   let listening =
     Eio.Fiber.fork_promise ~sw (fun () -> Httpd_eio_ssl.listen server sock)
   in
-  let unused = unused_port net in
+  let unused = Lazy.force Leaks.unused_port in
   let client =
     Httpc_eio_ssl.create
       ~context:(Httpc_eio_ssl.context ~ca_file ())

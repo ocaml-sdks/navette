@@ -14,12 +14,6 @@ let listener () =
   | Unix.ADDR_INET (_, port) -> Lwt.return (sock, port)
   | _ -> assert false
 
-(* A port where nothing listens. *)
-let unused_port () =
-  let* sock, port = listener () in
-  let* () = Lwt_unix.close sock in
-  Lwt.return port
-
 let once ~https ~protocols () =
   let tls =
     if https then
@@ -35,7 +29,7 @@ let once ~https ~protocols () =
   in
   let* sock, port = listener () in
   let listening = Httpd_lwt.listen server sock in
-  let* unused = unused_port () in
+  let unused = Lazy.force Leaks.unused_port in
   let authenticator =
     X509.Authenticator.chain_of_trust
       ~time:(fun () -> Some (Ptime_clock.now ()))

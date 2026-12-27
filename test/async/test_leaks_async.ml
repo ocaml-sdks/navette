@@ -17,12 +17,6 @@ let listener () =
   in
   (sock, Socket.Address.Inet.port (Socket.getsockname sock))
 
-(* A port where nothing listens. *)
-let unused_port () =
-  let sock, port = listener () in
-  let* () = Async_unix.Fd.close (Socket.fd sock) in
-  Deferred.return port
-
 let once ~https ~protocols () =
   let tls =
     if https then
@@ -38,7 +32,7 @@ let once ~https ~protocols () =
   in
   let sock, port = listener () in
   let listening = Httpd_async.listen server sock in
-  let* unused = unused_port () in
+  let unused = Lazy.force Leaks.unused_port in
   let authenticator =
     X509.Authenticator.chain_of_trust
       ~time:(fun () -> Some (Ptime_clock.now ()))

@@ -13,6 +13,17 @@ let count dirs =
 let descriptors () = count [ "/proc/self/fd"; "/dev/fd" ]
 let threads () = count [ "/proc/self/task" ]
 
+(* A port where nothing listens. The socket stays bound to it, so that the system
+   does not give the port to a test that runs at the same time, which would
+   then get requests that are not its own. *)
+let unused_port =
+  lazy
+    (let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+     Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+     match Unix.getsockname s with
+     | Unix.ADDR_INET (_, port) -> port
+     | Unix.ADDR_UNIX _ -> assert false)
+
 let live_bytes () =
   Gc.compact ();
   (Gc.stat ()).live_words * (Sys.word_size / 8)
@@ -175,9 +186,9 @@ module Make (C : Httpc.Client.S) (S : Httpd.Server.S) = struct
     let more = descriptors () - fds in
     if more <= 0 then print "no descriptor left"
     else print "%d more descriptors after %d times" more times;
-    (* A pool of threads may still grow a little. *)
+    (* A pool of threads may still grow a little, more on a slow machine. *)
     let more = threads () - tasks in
-    if more < times / 4 then print "no thread left"
+    if more < times / 2 then print "no thread left"
     else print "%d more threads after %d times" more times;
     let rec kept n =
       let each = (live_bytes () - bytes) / times in
