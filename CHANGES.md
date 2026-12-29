@@ -16,6 +16,14 @@
 - A request accepts `infinity` as its `headers_timeout` or its
   `total_timeout`, to turn off the limit of the client's configuration.
 
+### Fixes
+
+- HTTP/2, client and server: a `CONTINUATION` frame that does not follow
+  the start of a header block now closes the connection. After trailers
+  sent in two frames, it could give wrong names to the headers that came
+  next on the connection. Only a peer that breaks the protocol sends such
+  a frame.
+
 ## 0.1.0 (2026-12-27)
 
 The first version. It contains a client, a server, and packages that
