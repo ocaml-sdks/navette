@@ -203,6 +203,51 @@ the same API:
 - an optional cache. The session asks the server whether a stored
   response is still current, and downloads it again only if it changed.
 
+This program sends two requests to an API with Eio. It uses the libraries
+`navette-httpc-session`, `navette-eio.httpc` and `eio_main`:
+
+```ocaml
+module Session = Httpc_session.Make (Httpc_eio)
+
+let show = function
+  | Ok ({ status = 200 | 201; body; _ } : string Session.response_of) ->
+      print_endline body
+  | Ok { status; url; _ } -> Printf.eprintf "%s: HTTP status %d\n" url status
+  | Error e -> prerr_endline (Session.error_to_string e)
+
+let () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let client =
+    Httpc_eio.create ~sw ~net:(Eio.Stdenv.net env)
+      ~clock:(Eio.Stdenv.clock env) ()
+  in
+  let session =
+    Session.create ~base_url:"https://api.example.com/v1/"
+      ~headers:[ ("Accept", "application/json") ]
+      ~auth:(`Bearer (Sys.getenv "API_TOKEN"))
+      client
+  in
+  (* GET https://api.example.com/v1/users?role=admin&page=2 *)
+  show
+    (Session.request session `GET "users"
+       ~query:[ ("role", "admin"); ("page", "2") ]);
+  (* A POST with a JSON body. *)
+  show
+    (Session.request session `POST "users"
+       ~body:(Json {|{"name": "Ada"}|}))
+```
+
+The session adds the token to each request, but only sends it to
+`api.example.com`, even if a redirect leads elsewhere. If the server answers
+`429` or `503`, the session waits and sends the `GET` again. It does not do
+so for the `POST`, which could create two users. If the API makes a `POST`
+safe to send twice, with an `Idempotency-Key` header for instance, pass
+`~idempotent:true`.
+
+The base URL ends with `/`, and `users` does not start with one. Without
+the final `/`, `users` would replace `v1`.
+
 ## The server, httpd
 
 You write a handler, a function that takes a request and returns a
