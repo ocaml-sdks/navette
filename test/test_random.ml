@@ -1299,6 +1299,10 @@ let run_seed seed =
         (if Random.State.int rng 4 = 0 && not !quiet then
            0.5 +. Random.State.float rng 5.
          else infinity);
+      start_timeout = infinity;
+      attempt_timeout = infinity;
+      headers_timeout = infinity;
+      total_timeout = infinity;
       (* Never infinite: a server that goes silent in the middle of a body
          would hold its request for ever. *)
       read_timeout =

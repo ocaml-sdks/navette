@@ -139,8 +139,12 @@ type config = {
   max_lifetime : float;
   non_idempotent_reuse : float;
   queue_timeout : float;
+  start_timeout : float;
+  attempt_timeout : float;
+  headers_timeout : float;
   response_timeout : float;
   read_timeout : float;
+  total_timeout : float;
   fail_fast : float;
   decompress : bool;
   decoders : decoder list;
@@ -168,8 +172,12 @@ let default_config =
     max_lifetime = 600.;
     non_idempotent_reuse = 5.;
     queue_timeout = infinity;
+    start_timeout = infinity;
+    attempt_timeout = infinity;
+    headers_timeout = infinity;
     response_timeout = 60.;
     read_timeout = 60.;
+    total_timeout = infinity;
     fail_fast = 0.;
     decompress = false;
     decoders = [];
@@ -514,6 +522,7 @@ module type S = sig
 
   val connections : t -> int
   val connection_list : t -> connection_info list
+  val config : t -> config
   val stats : t -> stats
   val close : t -> unit
   val error_to_string : error -> string
@@ -759,6 +768,14 @@ module Make (R : RUNNER) = struct
     if Float.is_nan d || d < 0. then
       invalid_arg (Printf.sprintf "%s: %s must not be negative" where name)
 
+  (* A date in place of a duration would be no limit at all. *)
+  let check_duration where name d =
+    if Float.is_nan d || d < 0. || (Float.is_finite d && d >= 1e9) then
+      invalid_arg
+        (Printf.sprintf
+           "%s: %s must be a duration in seconds, non-negative and < 1e9" where
+           name)
+
   let create ~tls ?certificate ?(config = default_config) ?(on_error = ignore)
       ?(on_event = ignore) ?(on_close = ignore) ?(alive = fun () -> true) scope
       =
@@ -782,6 +799,11 @@ module Make (R : RUNNER) = struct
     check "response_timeout" config.response_timeout;
     check "read_timeout" config.read_timeout;
     check "fail_fast" config.fail_fast;
+    let check = check_duration "Httpc.Client.create" in
+    check "start_timeout" config.start_timeout;
+    check "attempt_timeout" config.attempt_timeout;
+    check "headers_timeout" config.headers_timeout;
+    check "total_timeout" config.total_timeout;
     if
       Float.is_finite config.http2_idle_ping_interval
       && config.http2_idle_ping_interval <= 0.
@@ -934,7 +956,7 @@ module Make (R : RUNNER) = struct
     let c = t.config in
     d = c.response_timeout || d = c.read_timeout || d = c.queue_timeout
     || d = c.connect_timeout || d = c.ping_timeout || d = c.idle_timeout
-    || d = c.http2_idle_timeout
+    || d = c.http2_idle_timeout || d = c.start_timeout || d = c.attempt_timeout
 
   (* As [R.timer t.scope]. Durations of all sorts, which a caller may give,
      would make as many queues: past a few, they get a timer each. *)
@@ -3222,19 +3244,12 @@ module Make (R : RUNNER) = struct
   }
 
   let deadlines ~start_timeout ~headers_timeout ~total_timeout =
-    let check name = function
-      (* A date in place of a duration would be no limit at all. *)
-      | Some d when Float.is_nan d || d < 0. || (Float.is_finite d && d >= 1e9)
-        ->
-          invalid_arg
-            ("Httpc.Client: " ^ name
-           ^ " must be a duration in seconds, non-negative and < 1e9")
-      | Some d when Float.is_finite d -> Some d
-      | _ -> None
+    let check name d =
+      check_duration "Httpc.Client" name d;
+      if Float.is_finite d then Some d else None
     in
-    let start_left =
-      Option.value (check "start_timeout" start_timeout) ~default:infinity
-    in
+    check_duration "Httpc.Client" "start_timeout" start_timeout;
+    let start_left = start_timeout in
     let head = check "headers_timeout" headers_timeout in
     let body = check "total_timeout" total_timeout in
     match (head, body) with
@@ -3251,20 +3266,19 @@ module Make (R : RUNNER) = struct
         in
         { head_at; body_at; start_left }
 
-  let perform t h conn ?attempt_timeout ~response_timeout ~read_timeout
+  let perform t h conn ~attempt_timeout ~response_timeout ~read_timeout
       ~deadlines ~gzip ~upgrade ~release (u : Url.t) (req : request) =
     let reused = conn.served > 0 in
     let effective_head_timeout =
-      match (attempt_timeout, deadlines.head_at) with
-      | None, None -> None
-      | Some d, None -> Some (d, `Attempt_timeout)
-      | None, Some (at, limit) -> Some (Float.max 0. (at -. R.now ()), limit)
-      | Some d, Some (at, limit) ->
+      match deadlines.head_at with
+      | None -> (attempt_timeout, `Attempt_timeout)
+      | Some (at, limit) ->
           let left = Float.max 0. (at -. R.now ()) in
-          Some (if d < left then (d, `Attempt_timeout) else (left, limit))
+          if attempt_timeout < left then (attempt_timeout, `Attempt_timeout)
+          else (left, limit)
     in
     match effective_head_timeout with
-    | Some (d, limit) when d <= 0. ->
+    | d, limit when d <= 0. ->
         changed t h conn;
         return
           (Error
@@ -3273,7 +3287,7 @@ module Make (R : RUNNER) = struct
                reused;
                reason = `Timeout { phase = `Response; limit };
              })
-    | _ -> (
+    | head_timeout, head_limit -> (
         conn.served <- conn.served + 1;
         count t (fun s ->
             {
@@ -3428,12 +3442,10 @@ module Make (R : RUNNER) = struct
                         if not !settled then timed_out `Response_timeout))
               in
               progress ();
-              (match effective_head_timeout with
-              | Some (d, limit) when Float.is_finite d ->
-                  cancel_timer :=
-                    deadline t d (fun () ->
-                        if not !settled then timed_out limit)
-              | _ -> ());
+              if Float.is_finite head_timeout then
+                cancel_timer :=
+                  deadline t head_timeout (fun () ->
+                      if not !settled then timed_out head_limit);
               (* Nothing takes the rest of the body: the response has ended, the
              server reads no more of the request, or the socket's writes
              fail, while its reads go on for a response that may come. *)
@@ -3717,6 +3729,19 @@ module Make (R : RUNNER) = struct
       ?response_timeout ?read_timeout ?total_timeout ?idempotent ?decompress
       (req : request) =
     let release = release_once t req.body in
+    let c = t.config in
+    let start_timeout = Option.value start_timeout ~default:c.start_timeout in
+    let attempt_timeout =
+      Option.value attempt_timeout ~default:c.attempt_timeout
+    in
+    let headers_timeout =
+      Option.value headers_timeout ~default:c.headers_timeout
+    in
+    let total_timeout =
+      (* A connection that switched protocols has no end to wait for. *)
+      if upgrade <> None then infinity
+      else Option.value total_timeout ~default:c.total_timeout
+    in
     let deadlines =
       try deadlines ~start_timeout ~headers_timeout ~total_timeout
       with e ->
@@ -3724,7 +3749,7 @@ module Make (R : RUNNER) = struct
         raise e
     in
     let send () =
-      send_open ~upgrade t ?attempt_timeout ~deadlines ?response_timeout
+      send_open ~upgrade t ~attempt_timeout ~deadlines ?response_timeout
         ?read_timeout ?idempotent ?decompress ~release req
     in
     if t.closing then (
@@ -3743,7 +3768,7 @@ module Make (R : RUNNER) = struct
               return r)
             ~finally:(fun () -> if not !responded then release ())
 
-  and send_open ~upgrade t ?attempt_timeout ~deadlines ?response_timeout
+  and send_open ~upgrade t ~attempt_timeout ~deadlines ?response_timeout
       ?read_timeout ?idempotent ?decompress ~release (req : request) =
     let idempotent =
       match idempotent with
@@ -3765,14 +3790,14 @@ module Make (R : RUNNER) = struct
     (* What is left of the wait for a place, for both attempts. *)
     let queue_left = ref t.config.queue_timeout in
     let* r =
-      attempt t ?attempt_timeout ~response_timeout ~read_timeout ~deadlines
+      attempt t ~attempt_timeout ~response_timeout ~read_timeout ~deadlines
         ~gzip ~upgrade ~release ~queue_left ~idempotent ~unused_only:false req
     in
     match r with
     | Error e when (not t.ended) && send_again ~idempotent req e -> (
         count t (fun s -> { s with sent_again = s.sent_again + 1 });
         let* r =
-          attempt t ?attempt_timeout ~response_timeout ~read_timeout ~deadlines
+          attempt t ~attempt_timeout ~response_timeout ~read_timeout ~deadlines
             ~gzip ~upgrade ~release ~queue_left ~idempotent ~unused_only:true
             req
         in
@@ -3783,7 +3808,7 @@ module Make (R : RUNNER) = struct
         | Ok _ -> return r)
     | r -> return r
 
-  and attempt ?(check_down = true) t ?attempt_timeout ~response_timeout
+  and attempt ?(check_down = true) t ~attempt_timeout ~response_timeout
       ~read_timeout ~deadlines ~gzip ~upgrade ~release ~queue_left ~idempotent
       ~unused_only (req : request) =
     if t.ended then
@@ -3953,7 +3978,7 @@ module Make (R : RUNNER) = struct
                       | Ok conn ->
                           conn.reserved <- conn.reserved - 1;
                           if Connection.can_take conn.c then
-                            perform t h conn ?attempt_timeout ~response_timeout
+                            perform t h conn ~attempt_timeout ~response_timeout
                               ~read_timeout ~deadlines ~gzip ~upgrade ~release u
                               req
                           else (
@@ -3973,12 +3998,12 @@ module Make (R : RUNNER) = struct
                               || Connection.is_spent conn.c || conn.shut
                             in
                             if not unusable then
-                              attempt ~check_down:false t ?attempt_timeout
+                              attempt ~check_down:false t ~attempt_timeout
                                 ~response_timeout ~read_timeout ~deadlines ~gzip
                                 ~upgrade ~release ~queue_left ~idempotent
                                 ~unused_only req
                             else if conn.served > 0 && not unused_only then
-                              attempt ~check_down:false t ?attempt_timeout
+                              attempt ~check_down:false t ~attempt_timeout
                                 ~response_timeout ~read_timeout ~deadlines ~gzip
                                 ~upgrade ~release ~queue_left ~idempotent
                                 ~unused_only:true req
@@ -4004,6 +4029,8 @@ module Make (R : RUNNER) = struct
                                      reused = conn.served > 0;
                                      reason;
                                    }))))))
+
+  let config t = t.config
 
   let send t ?start_timeout ?attempt_timeout ?headers_timeout ?response_timeout
       ?read_timeout ?total_timeout ?idempotent ?decompress ?(headers = [])

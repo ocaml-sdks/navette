@@ -3725,6 +3725,85 @@ let () =
           Vrun.return ()))
     [ ("negative", -1.); ("nan", Float.nan); ("a date", 1.8e9) ]
 
+(* The limits of the configuration, which a request's own replaces. *)
+let () =
+  let url = "http://example.test/" in
+  let show client ?start_timeout ?attempt_timeout ?headers_timeout
+      ?total_timeout label =
+    let from = Vrun.now () in
+    let* r =
+      Client.request client ?start_timeout ?attempt_timeout ?headers_timeout
+        ?total_timeout `GET url
+    in
+    print "%s: %s, after %gs" label
+      (match r with
+      | Ok r -> string_of_int r.status
+      | Error { reason = `Timeout { limit; _ }; _ } -> (
+          match limit with
+          | `Start_timeout -> "start_timeout"
+          | `Attempt_timeout -> "attempt_timeout"
+          | `Headers_timeout -> "headers_timeout"
+          | `Total_timeout -> "total_timeout"
+          | _ -> "another limit")
+      | Error e -> C.error_to_string e)
+      (Float.round ((Vrun.now () -. from) *. 1000.) /. 1000.);
+    Vrun.return ()
+  in
+  (* The headers come after 3 s, and the end of the body 3 s later. *)
+  let slow () =
+    serve (fun _ _ reqd ->
+        Vrun.after 3. (fun () ->
+            let body =
+              H.Reqd.respond_with_streaming reqd
+                (H.Response.create
+                   ~headers:(H.Headers.of_list [ ("content-length", "2") ])
+                   `OK)
+            in
+            H.Body.Writer.write_string body "o";
+            H.Body.Writer.flush body ignore;
+            Vrun.after 3. (fun () ->
+                H.Body.Writer.write_string body "k";
+                H.Body.Writer.close body)))
+  in
+  let config = C.default_config in
+  test "the configuration's start_timeout"
+    ~config:{ config with start_timeout = 1. } (fun client ->
+      (Vrun.hosts := fun _ -> Vrun.Hang);
+      let* () = show client "the configuration's" in
+      let* () = show client ~start_timeout:2. "the request's" in
+      Client.close client;
+      Vrun.return ());
+  test "the configuration's attempt_timeout"
+    ~config:{ config with attempt_timeout = 1. } (fun client ->
+      slow ();
+      let* () = show client "the configuration's" in
+      let* () = show client ~attempt_timeout:2. "the request's" in
+      show client ~attempt_timeout:infinity "turned off");
+  test "the configuration's headers_timeout"
+    ~config:{ config with headers_timeout = 1. } (fun client ->
+      slow ();
+      let* () = show client "the configuration's" in
+      let* () = show client ~headers_timeout:2. "the request's" in
+      show client ~headers_timeout:infinity "turned off");
+  test "the configuration's total_timeout"
+    ~config:{ config with total_timeout = 4. } (fun client ->
+      slow ();
+      let* () = show client "the configuration's" in
+      let* () = show client ~total_timeout:5. "the request's" in
+      show client ~total_timeout:infinity "turned off");
+  print "== timeouts that a configuration cannot have";
+  List.iter
+    (fun (label, config) ->
+      match Client.create ~tls:C.No_tls ~config () with
+      | exception Invalid_argument m -> print "%s" m
+      | _ -> print "%s: accepted" label)
+    [
+      ("start_timeout", { config with start_timeout = -1. });
+      ("attempt_timeout", { config with attempt_timeout = Float.nan });
+      ("headers_timeout", { config with headers_timeout = 1.8e9 });
+      ("total_timeout", { config with total_timeout = -1. });
+    ]
+
 let () =
   test "close lets the requests that wait for a connection finish"
     ~config:{ C.default_config with max_connections = 1 } (fun client ->

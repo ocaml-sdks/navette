@@ -145,9 +145,11 @@ between HTTP/1.1 and HTTP/2 when the connection opens. A client can also
 be limited to HTTP/2, with or without TLS, as gRPC requires.
 
 Each step of a request has its own timeout: waiting for a connection,
-connecting, waiting for the response, and reading the body. A request can
-also have a limit for all its steps. When a limit runs out, the error says
-which one, and at which step. Requests can be cancelled.
+connecting, waiting for the response, and reading the body. There can
+also be a limit for all the steps together. These limits are in the
+client's configuration, and a request can have its own. When a limit runs
+out, the error says which one, and at which step. Requests can be
+cancelled.
 
 The bodies of requests and responses can be sent and read piece by piece.
 httpc can decompress gzip responses, with a limit on the decompressed

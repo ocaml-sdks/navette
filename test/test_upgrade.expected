@@ -108,6 +108,16 @@ read at 5s: late
     Connection: Upgrade
     Upgrade: websocket
   sockets closed: true, timers left: 0, opened: 1
+== a session longer than the configuration's total_timeout
+switched: Upgrade: websocket, Connection: Upgrade
+read at 5s: late
+  the server got:
+    GET /chat HTTP/1.1
+    Host: example.test
+    Sec-WebSocket-Version: 13
+    Connection: Upgrade
+    Upgrade: websocket
+  sockets closed: true, timers left: 0, opened: 1
 == a read cancelled: the session goes on, and the next read gets the bytes
 switched: Upgrade: websocket, Connection: Upgrade
 first read: cancelled

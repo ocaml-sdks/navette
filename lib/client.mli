@@ -43,19 +43,19 @@
       [connect_timeout].
     - From the moment the request has a connection to the end of the
       response's headers: [response_timeout], the longest time without
-      progress, and the request's own [attempt_timeout], if it has one,
-      which limits the total.
+      progress, and [attempt_timeout], which limits the total, with no limit
+      by default.
     - Reading the body: [read_timeout], for each wait for more bytes.
 
-    Three limits cover several steps, from the call: a request's [start_timeout]
-    ends when it has a connection, its [headers_timeout] ends when the
-    response's headers arrive, and its [total_timeout] also covers reading the
-    body. A [`Timeout] error says what the request was doing when its time ran
+    Three limits cover several steps, from the call: [start_timeout] ends when
+    the request has a connection, [headers_timeout] ends when the response's
+    headers arrive, and [total_timeout] also covers reading the body. They are
+    off by default. A [`Timeout] error says what the request was doing when its time ran
     out ({!type-phase}), and which limit that was ({!type-limit}).
 
-    [start_timeout], [attempt_timeout], [headers_timeout] and [total_timeout]
-    are arguments of the request (see {!S.with_response}). The others are fields
-    of {!config}. A request is cancelled the way its driver cancels things: with
+    All these limits are fields of {!config}. A request can also have its own
+    (see {!S.with_response}), except for [queue_timeout] and [connect_timeout]:
+    its [start_timeout] covers both. A request is cancelled the way its driver cancels things: with
     [Lwt.cancel] for Lwt, by cancelling its fiber for Eio, and with
     [Httpc_async.with_interrupt] for Async. A request waiting for a connection
     then leaves the queue. A request in progress ends, which closes an HTTP/1.1
@@ -444,6 +444,23 @@ type config = {
           connection for it does not count: see [connect_timeout]. [0.] never
           waits for a busy connection, and [infinity] sets no limit. A client
           cannot be made with a negative value or [nan] ([Invalid_argument]). *)
+  start_timeout : float;
+      (** Seconds that a request may wait for a connection, including the time
+          to open one. Unlike [queue_timeout] and [connect_timeout], it covers
+          both waits together. [infinity] sets no limit, and a request can have
+          its own (see {!S.with_response}). A client cannot be made with a
+          negative value, [nan], or a finite value of [1e9] or more
+          ([Invalid_argument]). The same holds for [attempt_timeout],
+          [headers_timeout] and [total_timeout]. *)
+  attempt_timeout : float;
+      (** Seconds from the moment a request gets a connection to the end of its
+          response's headers. If the client sends the request again, the second
+          attempt has as long. [infinity] sets no limit, and a request can have
+          its own. *)
+  headers_timeout : float;
+      (** Seconds from the call to the end of the response's headers, including
+          the wait for a connection and any second attempt. [infinity] sets no
+          limit, and a request can have its own. *)
   response_timeout : float;
       (** Seconds a request may go without progress before its response's status
           and headers arrive. It then fails with a [`Timeout] in the phase
@@ -461,6 +478,12 @@ type config = {
           counts. A stream of events that may stay quiet for longer, such as
           server-sent events, needs more. [infinity] turns the limit off, and a
           request can have its own (see {!S.with_response}). *)
+  total_timeout : float;
+      (** Seconds that a whole request may take, from the call to the end of its
+          response's body. It also ends a body that arrives steadily, such as a
+          long download or a stream of events: give these requests a limit of
+          their own, or [infinity] (see {!S.with_response}). It does not apply
+          to {!S.upgrade}. [infinity] sets no limit. *)
   fail_fast : float;
       (** Seconds during which, after a connection to a host failed to
           open, new requests to that host fail at once with [`Connect] and
@@ -594,8 +617,12 @@ val default_config : config
     - [max_lifetime = 600.]
     - [non_idempotent_reuse = 5.]
     - [queue_timeout = infinity]: no limit
+    - [start_timeout = infinity]: no limit
+    - [attempt_timeout = infinity]: no limit
+    - [headers_timeout = infinity]: no limit
     - [response_timeout = 60.]
     - [read_timeout = 60.]
+    - [total_timeout = infinity]: no limit
     - [fail_fast = 0.]: off
     - [decompress = false]
     - [max_decompressed]: 64 MiB
@@ -631,14 +658,17 @@ type phase =
 type limit =
   [ `Queue_timeout  (** [queue_timeout], of {!config}. *)
   | `Connect_timeout  (** [connect_timeout], of {!config}. *)
-  | `Start_timeout  (** The request's [start_timeout]. *)
-  | `Attempt_timeout  (** The request's [attempt_timeout]. *)
+  | `Start_timeout
+    (** [start_timeout], the request's or the one of {!config}. *)
+  | `Attempt_timeout
+    (** [attempt_timeout], the request's or the one of {!config}. *)
   | `Response_timeout
     (** [response_timeout], the request's or the one of {!config}. *)
   | `Headers_timeout
-    (** The request's [headers_timeout], or the one of its
-        [navette-httpc-session]. *)
-  | `Total_timeout  (** The request's [total_timeout]. *)
+    (** [headers_timeout], the request's, the one of {!config}, or the one of
+        its [navette-httpc-session]. *)
+  | `Total_timeout
+    (** [total_timeout], the request's or the one of {!config}. *)
   | `Read_timeout  (** [read_timeout], the request's or the one of {!config}. *)
   | `Idle_timeout  (** The limit set by {!S.Body.set_idle_timeout}. *) ]
 (** Which limit ran out: the first one reached. *)
@@ -1045,6 +1075,10 @@ module type S = sig
       unread closes an HTTP/1.1 connection, and resets the request's
       stream on an HTTP/2 connection.
 
+      Each timeout given here replaces the one of the client's
+      {!Httpc.Client.type-config} for this request, and [infinity] turns it
+      off.
+
       [start_timeout] limits the time, in seconds, that the request may wait for
       a connection, including the time to open one. It does not cover sending
       the request: unlike [headers_timeout], it suits a long upload. If the
@@ -1054,8 +1088,7 @@ module type S = sig
 
       [attempt_timeout] limits the whole wait, in seconds, from the moment the
       request gets a connection to the end of its response's headers.
-      [response_timeout] and [read_timeout] replace the configuration's for this
-      request: they limit the time without progress.
+      [response_timeout] and [read_timeout] limit the time without progress.
 
       [headers_timeout] limits the time in seconds from the call until the
       response's headers arrive, including the wait for a connection, its
@@ -1185,7 +1218,8 @@ module type S = sig
       session takes no place from other requests. Through a proxy, the
       request goes through a tunnel, even for an unencrypted ws:// URL,
       since a proxy that forwards requests would not pass the switch on.
-      The timeouts are those of {!with_response}, up to the 101.
+      The timeouts are those of {!with_response}, up to the 101. The
+      configuration's [total_timeout] does not apply.
 
       The result is [`Upgraded] when the server switched to [protocol]. A
       101 that names another protocol, or none, fails with
@@ -1199,6 +1233,9 @@ module type S = sig
   val connection_list : t -> connection_info list
   (** The connections, the oldest first. Unlike {!connections}, it includes
       those that have left the pool and finish their requests. *)
+
+  val config : t -> config
+  (** The configuration that the client was made with. *)
 
   val stats : t -> stats
   (** What happened so far, for all hosts. *)

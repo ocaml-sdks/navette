@@ -320,12 +320,19 @@ its limit:
   waits for the body's next chunk.
 
 A language model may think for longer before it answers, and a stream of
-events may stay quiet for longer, so a request may give its own limits,
-as well as a limit from connection acquisition to the response headers
+events may stay quiet for longer, so a request may give its own limits.
+There is also a limit from connection acquisition to the response headers
 (`attempt_timeout`). From the start of the call, `headers_timeout` covers
 the wait through the headers and `total_timeout` also covers reading the
 body. It is not called a deadline, which is usually a date: one given in
 place of a duration would be no limit, so 1e9 seconds or more is refused.
+Every limit is in the configuration, for all the requests of a client,
+and a request's own replaces it, except for `queue_timeout` and
+`connect_timeout`: the requests that wait for a connection share it, and
+`start_timeout` covers both for one request. The configuration's
+`total_timeout` leaves upgrades alone, since a WebSocket has no end to
+wait for. With a session, the configuration's `headers_timeout` and
+`total_timeout` hold for the whole call, not for each attempt.
 A session passes the time left in its budget as `headers_timeout` on each
 attempt, so queueing and connecting count towards that budget. No argument
 is called just `timeout`: it would not say what it covers, and the client

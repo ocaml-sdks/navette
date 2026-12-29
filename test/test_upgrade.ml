@@ -299,6 +299,21 @@ let () =
           Vrun.return ()))
 
 let () =
+  test "a session longer than the configuration's total_timeout"
+    ~config:{ C.default_config with total_timeout = 1. } (fun client ->
+      switching ();
+      upgraded client "ws://example.test/chat" (fun u ->
+          Vrun.after 5. (fun () ->
+              Server.send (List.hd !Vrun.sockets).Vrun.server "late");
+          let* r = Client.Upgraded.read u in
+          (match r with
+          | Ok (Some s) -> print "read at %gs: %s" (Vrun.now ()) s
+          | Ok None -> print "read: the end"
+          | Error e -> print "read: %s" (C.error_to_string e));
+          Client.Upgraded.close u;
+          Vrun.return ()))
+
+let () =
   test "a read cancelled: the session goes on, and the next read gets the bytes"
     (fun client ->
       switching ();

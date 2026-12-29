@@ -180,7 +180,9 @@ module Make (C : Httpc.Client.S) : sig
         until the headers of its final response arrive, with all its attempts
         and the waits between them. The time to read the body does not count. No
         limit by default. A request can give a shorter one, but not a longer
-        one.
+        one. The [headers_timeout] and the [total_timeout] of the client's
+        configuration also limit each request of the session, attempts and
+        waits included, but a request can replace them.
       - [now]: the current time in seconds since 1970, for cookies and for the
         dates in [Retry-After]. [Unix.gettimeofday] by default.
 
@@ -382,7 +384,8 @@ module Make (C : Httpc.Client.S) : sig
       [headers_timeout] limits the time, in seconds, until the headers of the
       final response arrive. It covers [prepare], waiting for a connection,
       opening it, retries and redirects. [total_timeout] limits the total time,
-      including the reading of the body. [start_timeout],
+      including the reading of the body. With [infinity], the limit of the
+      client's configuration is off for this request. [start_timeout],
       [attempt_timeout], [response_timeout] and [read_timeout] limit each
       attempt, as in
       {!Httpc.Client.S.with_response}. For a response that may stay quiet for

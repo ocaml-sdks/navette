@@ -519,11 +519,15 @@ module Make (C : Httpc.Client.S) = struct
   let trusted t url =
     match t.base_url with None -> true | Some base -> Url.same_origin base url
 
+  (* The client is always told the limit: without one, it would take its
+     configuration's, which the call may have turned off. *)
+  let or_no_limit = function None -> Some infinity | limit -> limit
+
   let setup_call t ~query ~headers ~body ~headers_timeout ~total_timeout ~target
       =
     let check name = function
       (* The negation: [nan] fails too. *)
-      | Some d when not (d >= 0. && d < 1e9) ->
+      | Some d when not (d >= 0. && (d < 1e9 || d = infinity)) ->
           invalid_arg
             ("Httpc_session: " ^ name
            ^ " must be a duration in seconds, non-negative and < 1e9")
@@ -531,6 +535,15 @@ module Make (C : Httpc.Client.S) = struct
     in
     check "headers_timeout" headers_timeout;
     check "total_timeout" total_timeout;
+    (* The client's configuration holds for the whole call, not for each of
+       its attempts. [infinity] is no limit. *)
+    let limit_or default given =
+      let d = Option.value given ~default in
+      if Float.is_finite d then Some d else None
+    in
+    let config = C.config t.client in
+    let headers_timeout = limit_or config.headers_timeout headers_timeout in
+    let total_timeout = limit_or config.total_timeout total_timeout in
     let start_mono = C.Io.now () in
     let min_opt a b =
       match (a, b) with
@@ -553,7 +566,8 @@ module Make (C : Httpc.Client.S) = struct
     let remaining_budget () = remaining_at (C.Io.now ()) effective_budget in
     let remaining_pair () =
       let now = C.Io.now () in
-      (remaining_at now effective_budget, remaining_at now total_timeout)
+      ( or_no_limit (remaining_at now effective_budget),
+        or_no_limit (remaining_at now total_timeout) )
     in
     match resolve_url t target with
     | Error _ ->
@@ -1213,7 +1227,7 @@ module Make (C : Httpc.Client.S) = struct
       ?headers_timeout ?response_timeout ?read_timeout ~protocol meth target =
     match
       setup_call t ~query ~headers ~body:Empty ~headers_timeout
-        ~total_timeout:None ~target:(http_url target)
+        ~total_timeout:(Some infinity) ~target:(http_url target)
     with
     | Error (`Http e) -> return (Error e)
     | Ok (initial_url, headers, body, _, remaining_budget, limit) -> (
@@ -1229,7 +1243,7 @@ module Make (C : Httpc.Client.S) = struct
           prepare_attempt t ~initial_url ~via:Call ~attempt:0 ~meth
             ~url:initial_url ~headers ~body ~conditional:None ~remaining_budget
         in
-        match (prepared, remaining_budget ()) with
+        match (prepared, or_no_limit (remaining_budget ())) with
         | `Timeout, _ -> return (timeout ())
         | _, Some d when d <= 0. -> return (timeout ())
         | `Ok (_, (prepared : request), _), headers_timeout ->

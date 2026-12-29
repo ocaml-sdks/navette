@@ -328,3 +328,16 @@ the session's: timeout while waiting for the response (headers_timeout)
 attempt first: timeout while waiting for the response (attempt_timeout)
 total, slow prepare: timeout while preparing the request (total_timeout) (the request was not sent)
 start: timeout while connecting (start_timeout) (the request was not sent)
+== the timeouts of the client's configuration
+no limit: 200, after 1.6s, 4 requests
+headers_timeout: headers_timeout, after 1.0s, 3 requests
+headers_timeout, a request's own: headers_timeout, after 1.4s, 4 requests
+headers_timeout, turned off: 200, after 1.6s, 4 requests
+headers_timeout, a longer total_timeout: headers_timeout, after 1.0s, 3 requests
+headers_timeout, a shorter one of the session: headers_timeout, after 0.6s, 2 requests
+headers_timeout, a longer one of the session: headers_timeout, after 1.0s, 3 requests
+total_timeout: total_timeout, after 1.0s, 3 requests
+total_timeout, turned off: 200, after 1.6s, 4 requests
+headers_timeout, upgrade: headers_timeout, after 0.2s, 1 requests
+headers_timeout turned off, upgrade: 503, after 0.4s, 1 requests
+total_timeout, upgrade: 503, after 0.4s, 1 requests

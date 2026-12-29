@@ -1,3 +1,21 @@
+## Unreleased
+
+### The client: `navette-httpc`
+
+- The configuration has four more time limits, which only a request could
+  have until now: `start_timeout`, `attempt_timeout`, `headers_timeout` and
+  `total_timeout`. They are off by default. A request's own limit replaces
+  the configuration's, and `infinity` turns it off. `total_timeout` does
+  not apply to `upgrade`, so WebSockets are not cut.
+- `Client.config` gives the configuration of a client.
+
+### Sessions: `navette-httpc-session`
+
+- The client's `headers_timeout` and `total_timeout` limit a whole call,
+  with its retries and its redirects.
+- A request accepts `infinity` as its `headers_timeout` or its
+  `total_timeout`, to turn off the limit of the client's configuration.
+
 ## 0.1.0 (2026-12-27)
 
 The first version. It contains a client, a server, and packages that

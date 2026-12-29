@@ -2172,3 +2172,92 @@ let () =
       let* () = one "start" ~slow:5. ~start_timeout:1. () in
       Client.close client;
       return ())
+
+(* The client's configuration limits the whole call, not each attempt. The
+   server answers 503 after 0.4 s, three times, and then 200. *)
+let () =
+  print "== the timeouts of the client's configuration";
+  let check label ?session_timeout ?headers_timeout ?total_timeout
+      ?(upgrade = false) config =
+    Vrun.reset ();
+    let hits = ref 0 in
+    let server =
+      S.create () (fun req ->
+          incr hits;
+          let status = if !hits <= 3 then 503 else 200 in
+          let* () = S.Io.sleep req 0.4 in
+          return (S.response status (S.String "done")))
+    in
+    serve_by_host [ ("api.example.test", server) ];
+    let client =
+      Client.create ~tls:C.No_tls
+        ~config:{ config with C.cleartext = C.Cleartext_anywhere }
+        ()
+    in
+    let s =
+      Session.create ~base_url:"http://api.example.test"
+        ?headers_timeout:session_timeout
+        ~retry:
+          {
+            Httpc_session.default_retry with
+            max_retries = 3;
+            jitter = Some (fun _ -> 0.);
+          }
+        client
+    in
+    let limit (e : C.error) =
+      match e.reason with
+      | `Timeout { limit = `Headers_timeout; _ } -> "headers_timeout"
+      | `Timeout { limit = `Total_timeout; _ } -> "total_timeout"
+      | _ -> C.error_to_string e
+    in
+    Vrun.run (fun () ->
+        let start = Vrun.now () in
+        let* outcome =
+          if upgrade then
+            let* r =
+              Session.upgrade s ?headers_timeout ~protocol:"websocket" `GET "/"
+            in
+            match r with
+            | Ok (`Upgraded _) -> return "upgraded"
+            | Ok (`Response r) ->
+                Client.Body.abort r.body;
+                return (string_of_int r.status)
+            | Error e -> return (limit e)
+          else
+            let* r =
+              Session.request s ?headers_timeout ?total_timeout `GET "/"
+            in
+            return
+              (match r with
+              | Ok r -> string_of_int r.status
+              | Error (`Http e) -> limit e
+              | Error e -> Session.error_to_string e)
+        in
+        print "%s: %s, after %.1fs, %d requests" label outcome
+          (Vrun.now () -. start)
+          !hits;
+        Client.close client;
+        return ())
+  in
+  let config = C.default_config in
+  let headers = { config with headers_timeout = 1. } in
+  let total = { config with total_timeout = 1. } in
+  check "no limit" config;
+  check "headers_timeout" headers;
+  check "headers_timeout, a request's own" ~headers_timeout:1.4 headers;
+  check "headers_timeout, turned off" ~headers_timeout:infinity headers;
+  check "headers_timeout, a longer total_timeout" ~total_timeout:9. headers;
+  check "headers_timeout, a shorter one of the session" ~session_timeout:0.6
+    headers;
+  check "headers_timeout, a longer one of the session" ~session_timeout:9.
+    headers;
+  check "total_timeout" total;
+  check "total_timeout, turned off" ~total_timeout:infinity total;
+  check "headers_timeout, upgrade" ~upgrade:true
+    { config with headers_timeout = 0.2 };
+  check "headers_timeout turned off, upgrade" ~upgrade:true
+    ~headers_timeout:infinity
+    { config with headers_timeout = 0.2 };
+  check "total_timeout, upgrade" ~upgrade:true
+    { config with total_timeout = 0.2 }

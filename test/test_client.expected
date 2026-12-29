@@ -770,6 +770,30 @@ connections opened: 0, open: 0
 == start_timeout: a date
 Invalid_argument: Httpc.Client: start_timeout must be a duration in seconds, non-negative and < 1e9
 connections opened: 0, open: 0
+== the configuration's start_timeout
+the configuration's: start_timeout, after 1s
+the request's: start_timeout, after 2s
+connections opened: 1, open: 0
+== the configuration's attempt_timeout
+the configuration's: attempt_timeout, after 1s
+the request's: attempt_timeout, after 2s
+turned off: 200, after 6s
+connections opened: 3, open: 1, requests: 3
+== the configuration's headers_timeout
+the configuration's: headers_timeout, after 1s
+the request's: headers_timeout, after 2s
+turned off: 200, after 6s
+connections opened: 3, open: 1, requests: 3
+== the configuration's total_timeout
+the configuration's: total_timeout, after 4s
+the request's: total_timeout, after 5s
+turned off: 200, after 6s
+connections opened: 3, open: 1, requests: 3
+== timeouts that a configuration cannot have
+Httpc.Client.create: start_timeout must be a duration in seconds, non-negative and < 1e9
+Httpc.Client.create: attempt_timeout must be a duration in seconds, non-negative and < 1e9
+Httpc.Client.create: headers_timeout must be a duration in seconds, non-negative and < 1e9
+Httpc.Client.create: total_timeout must be a duration in seconds, non-negative and < 1e9
 == close lets the requests that wait for a connection finish
 third: closed, sent: false, may go again: false
 first: 200 conn 1 (at 1s)
