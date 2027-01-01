@@ -635,6 +635,41 @@ let () =
     (Option.value
        (Cookie.Jar.header ip_jar ~now:1001. ~url:"https://a.example.test/")
        ~default:"-");
+  (* RFC 10025: 400 days at most, the last Domain counts, and a cookie for a
+     host alone is not the one for its domain. *)
+  let exp_of s =
+    Option.value
+      (Option.bind
+         (Cookie.parse ~now:1000. ~url:"https://a.test/" s)
+         Cookie.expires)
+      ~default:(-1.)
+  in
+  print "cookie lifetime max_age=%.0f expires=%.0f short=%.0f"
+    (exp_of "a=1; Max-Age=99999999999")
+    (exp_of "a=1; Expires=Fri, 01 Jan 2100 00:00:00 GMT")
+    (exp_of "a=1; Max-Age=60");
+  let host_only s =
+    Option.map Cookie.host_only
+      (Cookie.parse ~now:1000. ~url:"https://a.example.test/" s)
+  in
+  print "cookie empty domain last=%b first=%b bare=%b"
+    (host_only "a=1; Domain=example.test; Domain=" = Some true)
+    (host_only "a=1; Domain=; Domain=example.test" = Some false)
+    (host_only "a=1; Domain=example.test; Domain" = Some true);
+  let two_jar = Cookie.Jar.create ~public_suffix:(fun d -> d = "test") () in
+  Cookie.Jar.store two_jar ~now:1000. ~url:"https://example.test/"
+    [
+      ("Set-Cookie", "k=host; Path=/");
+      ("Set-Cookie", "k=domain; Domain=example.test; Path=/");
+      ("Set-Cookie", "k=host2; Path=/");
+    ];
+  print "jar host-only and domain: here=%s below=%s"
+    (Option.value
+       (Cookie.Jar.header two_jar ~now:1001. ~url:"https://example.test/")
+       ~default:"-")
+    (Option.value
+       (Cookie.Jar.header two_jar ~now:1001. ~url:"https://a.example.test/")
+       ~default:"-");
   print "redirect empty_loc=%b other_post_302=%s auth_host_strip=%b"
     (Redirect.next Redirect.default rreq ~status:302
        ~headers:[ ("Location", "   ") ]

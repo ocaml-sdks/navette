@@ -24,7 +24,7 @@ let secure t = t.secure
 let http_only t = t.http_only
 let same_site t = t.same_site
 
-(* RFC 6265 §5.1.4 default-path. *)
+(* RFC 10025 §5.1.4 default-path. *)
 let default_path target =
   let p =
     match String.index_opt target '?' with
@@ -41,7 +41,7 @@ let is_ip_host host =
   String.contains host ':'
   || String.for_all (function '0' .. '9' | '.' -> true | _ -> false) host
 
-(* RFC 6265 §5.1.3 domain-match. *)
+(* RFC 10025 §5.1.3 domain-match. *)
 let domain_matches ~host ~domain =
   host = domain
   || (not (is_ip_host host))
@@ -52,7 +52,7 @@ let domain_matches ~host ~domain =
      && host.[hlen - dlen - 1] = '.'
      && String.sub host (hlen - dlen) dlen = domain
 
-(* RFC 6265 §5.1.4 path-match. *)
+(* RFC 10025 §5.1.4 path-match. *)
 let path_matches ~req_path ~cookie_path =
   let rlen = String.length req_path and clen = String.length cookie_path in
   req_path = cookie_path
@@ -87,7 +87,7 @@ let parse_max_age ~now s =
         if secs = 0L then Some Float.neg_infinity
         else Some (now +. Int64.to_float secs)
 
-(* RFC 6265 §5.1.1 flexible cookie-date parser. *)
+(* RFC 10025 §5.1.1 flexible cookie-date parser. *)
 let is_cookie_date_delim c =
   let code = Char.code c in
   code = 0x09
@@ -204,6 +204,9 @@ let parse_cookie_date s =
 
 let max_attribute_bytes = 1024
 
+(* RFC 10025 §5.5: a cookie lives at most 400 days. *)
+let max_age_seconds = 400. *. 86400.
+
 let parse ~now ~url header =
   match Url.parse url with
   | Error _ -> None
@@ -219,7 +222,7 @@ let parse ~now ~url header =
               let value =
                 String.trim (String.sub nv (eq + 1) (String.length nv - eq - 1))
               in
-              (* RFC 6265bis §5.6, as browsers read it: a name is any text
+              (* RFC 10025 §5.6, as browsers read it: a name is any text
                  without a control character, [a[b]] or [a:b] too. *)
               if
                 name = ""
@@ -250,7 +253,7 @@ let parse ~now ~url header =
                         | None -> (String.lowercase_ascii attr, None)
                       in
                       match (k, v) with
-                      (* RFC 6265bis §5.6: ignored, so that a cookie's path
+                      (* RFC 10025 §5.6: ignored, so that a cookie's path
                          does not take unbounded memory. *)
                       | _, Some v when String.length v > max_attribute_bytes ->
                           ()
@@ -269,7 +272,10 @@ let parse ~now ~url header =
                               String.sub d 1 (String.length d - 1)
                             else d
                           in
-                          if d <> "" then domain_attr := Some d
+                          (* RFC 10025 §5.7: the last [Domain] counts, and an
+                             empty one means none. *)
+                          domain_attr := if d <> "" then Some d else None
+                      | "domain", None -> domain_attr := None
                       | "path", Some v ->
                           if String.length v > 0 && v.[0] = '/' then
                             path_attr := Some v
@@ -287,6 +293,9 @@ let parse ~now ~url header =
                   attrs;
                 let expires =
                   match !max_age with Some _ as m -> m | None -> !expires_attr
+                in
+                let expires =
+                  Option.map (Float.min (now +. max_age_seconds)) expires
                 in
                 let domain, host_only, has_domain_attr =
                   match !domain_attr with
@@ -344,7 +353,7 @@ module Jar = struct
 
   let accept_cookie jar (u : Url.t) c =
     if String.length c.name + String.length c.value > max_cookie_bytes then
-      None (* RFC 6265bis §4.1.3: the prefixes promise how a cookie was set. *)
+      None (* RFC 10025 §4.1.3: the prefixes promise how a cookie was set. *)
     else if has_prefix ~prefix:"__secure-" c.name && not c.secure then None
     else if
       has_prefix ~prefix:"__host-" c.name
@@ -381,7 +390,7 @@ module Jar = struct
 
   (* The oldest ones, but a [Secure] cookie only once no other is left: a
      response over http, which anyone on the network can write, must not
-     push it out (RFC 6265bis, §5.7). *)
+     push it out (RFC 10025, §5.7). *)
   let drop_oldest pred excess entries =
     if excess <= 0 then entries
     else
@@ -401,7 +410,7 @@ module Jar = struct
       let victims = take excess [] matching in
       List.filter (fun e -> not (List.mem e.created victims)) entries
 
-  (* RFC 6265bis §5.7: from an insecure origin, a cookie may not go in
+  (* RFC 10025 §5.7: from an insecure origin, a cookie may not go in
      front of a [Secure] one of the same name, whose domain matches its
      (either way) and whose path its path matches. *)
   let shadows_secure ~now (u : Url.t) entries c =
@@ -416,29 +425,29 @@ module Jar = struct
            && path_matches ~req_path:c.path ~cookie_path:e.cookie.path)
          entries
 
+  (* RFC 10025 §5.7: what tells a cookie from another. A cookie for a host
+     alone and one for its whole domain are two cookies. *)
+  let same_cookie a b =
+    a.name = b.name && a.domain = b.domain && a.host_only = b.host_only
+    && a.path = b.path
+
   let apply_one jar ~now (u : Url.t) entries c =
     if shadows_secure ~now u entries c then entries
     else
       let existing =
         List.find_opt
-          (fun e ->
-            (not (is_expired ~now e.cookie))
-            && e.cookie.name = c.name && e.cookie.domain = c.domain
-            && e.cookie.path = c.path)
+          (fun e -> (not (is_expired ~now e.cookie)) && same_cookie e.cookie c)
           entries
       in
       match existing with
       | Some e when e.cookie.secure && not u.https ->
-          (* RFC 6265bis §5.6: insecure origins cannot overwrite Secure cookies. *)
+          (* RFC 10025 §5.7: insecure origins cannot overwrite Secure cookies. *)
           entries
       | _ ->
           let filtered =
             List.filter
               (fun e ->
-                not
-                  (is_expired ~now e.cookie
-                  || e.cookie.name = c.name && e.cookie.domain = c.domain
-                     && e.cookie.path = c.path))
+                not (is_expired ~now e.cookie || same_cookie e.cookie c))
               entries
           in
           if is_expired ~now c then filtered
@@ -510,7 +519,7 @@ module Jar = struct
         match matching with
         | [] -> None
         | _ ->
-            (* RFC 6265 §5.4: longer paths first, then earlier creation time. *)
+            (* RFC 10025 §5.8.3: longer paths first, then earlier creation time. *)
             let sorted =
               List.sort
                 (fun a b ->

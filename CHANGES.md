@@ -16,6 +16,13 @@
 - A request accepts `infinity` as its `headers_timeout` or its
   `total_timeout`, to turn off the limit of the client's configuration.
 
+### Cookies: `navette-kit`
+
+- The cookie jar follows RFC 10025, which replaces RFC 6265. A cookie is
+  kept for 400 days at most. A cookie set for a host alone and one of the
+  same name set for its whole domain are now two cookies. An empty
+  `Domain` attribute cancels an earlier one.
+
 ### Fixes
 
 - HTTP/2, client and server: a `CONTINUATION` frame that does not follow

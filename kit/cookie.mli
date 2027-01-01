@@ -1,4 +1,4 @@
-(** HTTP cookies (RFC 6265). For a client, a jar that stores the cookies it
+(** HTTP cookies (RFC 10025). For a client, a jar that stores the cookies it
     receives. For a server, functions to read the cookies of a request and to
     set new ones. *)
 
@@ -21,7 +21,8 @@ val parse : now:float -> url:string -> string -> t option
 (** [parse ~now ~url set_cookie] parses a [Set-Cookie] response header value
     received from [url] at Unix timestamp [now]. Returns [None] if [url] is
     invalid or the header has no valid [name=value] pair. An attribute whose
-    value is longer than 1024 bytes is ignored, as RFC 6265bis asks. *)
+    value is longer than 1024 bytes is ignored, and a cookie expires at most
+    400 days after [now], as RFC 10025 asks. *)
 
 module Jar : sig
   type t
@@ -39,14 +40,15 @@ module Jar : sig
       host that set it. In both cases, a cookie whose [Domain] does not match
       the host, or ends with a dot, is refused.
 
-      {b Secure cookies.} The jar follows RFC 6265bis. A response over [http://]
+      {b Secure cookies.} The jar follows RFC 10025. A response over [http://]
       cannot set or replace a [Secure] cookie, nor set one of the same name on a
       longer path, which would be sent first. A cookie whose name starts with
       [__Secure-] or [__Host-] must be [Secure]. With [__Host-], it must also
       have [Path=/] and no [Domain].
 
       {b Limits.} A cookie may have 4096 bytes for its name and value, and 1024
-      for its path. The jar holds at most 50 cookies for a domain, and 3000 in
+      for its path. It is kept for 400 days at most, even if the server asks
+      for more. The jar holds at most 50 cookies for a domain, and 3000 in
       total. Past a limit, the oldest one goes, and a [Secure] cookie only when
       no other is left.
 
@@ -83,7 +85,7 @@ val set_cookie :
   string
 (** [set_cookie name value] formats a [Set-Cookie] response header value.
     Raises [Invalid_argument] if [name] is not a valid token, [value] is not
-    a valid RFC 6265 [cookie-value] (e.g. contains whitespace, [';'], [','],
+    a valid RFC 10025 [cookie-value] (e.g. contains whitespace, [';'], [','],
     ['\\'], or control characters), [domain] is not an ASCII hostname, [path]
     contains [';'] or control characters, or [expires] is outside
     {!Date.to_string}'s range.

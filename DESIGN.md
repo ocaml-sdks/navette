@@ -173,7 +173,7 @@ caller decides whether to retry, since the runners' rules know GitHub's
 rate limits and GraphQL's error codes, which a general library should
 not.
 
-`Cookie` is RFC 6265, in memory. Without a list of public suffixes, a
+`Cookie` is RFC 10025, in memory. Without a list of public suffixes, a
 server could set a cookie for a whole suffix such as `co.uk`, so a jar
 made without `public_suffix` keeps every cookie host-only: it goes back
 only to the host that set it. That is safe, and enough for APIs, which

@@ -198,7 +198,7 @@ let parse_rfc850 s =
               parse_hms (String.sub rest 11 8) )
           with
           | Some day, Some month, Some yy, Some (hour, min, sec) ->
-              (* Fixed 70/69 pivot (POSIX / RFC 6265 §5.1.1) so parsing is pure
+              (* Fixed 70/69 pivot (POSIX / RFC 10025 §5.1.1) so parsing is pure
                  and independent of wall-clock time. *)
               let year = if yy >= 70 then 1900 + yy else 2000 + yy in
               make_epoch ~year ~month ~day ~hour ~min ~sec
